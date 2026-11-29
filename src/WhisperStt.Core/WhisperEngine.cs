@@ -30,8 +30,9 @@ public sealed class SpeechClip(MemoryStream wav, TimeSpan offset) : IDisposable
 // A loaded Whisper model plus a Silero voice detector. Calls must run one at a time.
 public sealed partial class WhisperEngine : IAsyncDisposable
 {
-    // Real speech scores about 0.75-0.95; junk "heard" in noise (e.g. "K K") about 0.3.
-    private const float MinProbability = 0.4f;
+    // Real speech scores about 0.75-0.95; junk "heard" in noise (e.g. "K K", "Thank you.") about 0.3. 0.5 leaves a wide
+    // margin above the junk while staying well below real speech.
+    private const float MinProbability = 0.5f;
     private static readonly TimeSpan MinSpeech = TimeSpan.FromMilliseconds(250);
     private static readonly TimeSpan SpeechPadding = TimeSpan.FromMilliseconds(250);
     private static readonly TimeSpan MinClip = TimeSpan.FromSeconds(1.1); // whisper.cpp skips clips under 1 s
