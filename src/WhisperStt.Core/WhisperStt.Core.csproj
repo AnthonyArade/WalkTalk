@@ -23,6 +23,12 @@
     <Content Include="Native\*.dll" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!-- WalkTalk's Kick app, from kick-app.props (empty when the file is missing). -->
+  <ItemGroup>
+    <AssemblyMetadata Include="KickClientId" Value="$(KickClientId)" />
+    <AssemblyMetadata Include="KickClientSecret" Value="$(KickClientSecret)" />
+  </ItemGroup>
+
   <!-- The voice training script, run with the training kit's Python. -->
   <ItemGroup>
     <EmbeddedResource Include="Training\train.py" LogicalName="WhisperStt.Core.Training.train.py" />

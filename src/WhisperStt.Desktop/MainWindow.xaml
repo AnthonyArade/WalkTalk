@@ -593,6 +593,128 @@
                             </DockPanel>
                         </StackPanel>
                     </Border>
+                    
+                    <!-- Built-in destination: Kick chat, like Twitch's (OAuth, approved in the browser) -->
+                    <Border x:Name="KickCard" CornerRadius="12" Padding="10,8,8,10" Margin="0,0,0,8" DataContext="{Binding Kick}"
+                            TextElement.Foreground="{DynamicResource TextBrush}">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Background" Value="{DynamicResource SidebarCardBrush}" />
+                                <Style.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter Property="Background" Value="{DynamicResource SidebarCardHoverBrush}" />
+                                    </Trigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <StackPanel>
+                            <DockPanel>
+                                <CheckBox DockPanel.Dock="Right" Style="{StaticResource SwitchStyle}" Margin="8,0,4,0"
+                                          AutomationProperties.Name="Send sentences to Kick chat"
+                                          IsChecked="{Binding IsOn}" VerticalAlignment="Center"
+                                          ToolTip="When on, each new sentence is posted in the Kick chat"
+                                          Visibility="{Binding State, Converter={StaticResource VisibleWhen}, ConverterParameter=Connected}" />
+                                <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Content="Connect" Margin="0,-4,0,-4" FontWeight="SemiBold"
+                                        Command="{Binding ConnectCommand}" AutomationProperties.Name="Connect Kick"
+                                        ToolTip="Sign in on kick.com in your browser and allow WalkTalk to write chat messages"
+                                        Visibility="{Binding State, Converter={StaticResource VisibleWhen}, ConverterParameter=Disconnected}" />
+                                <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Content="Cancel" Margin="0,-4,0,-4"
+                                        Command="{Binding CancelCommand}" AutomationProperties.Name="Cancel Kick sign-in"
+                                        Visibility="{Binding State, Converter={StaticResource VisibleWhen}, ConverterParameter=Connecting}" />
+                                <TextBlock Text="Kick" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" Margin="5,0,0,0" />
+                            </DockPanel>
+                            <TextBlock Text="{Binding Detail}" FontFamily="{StaticResource SmallFont}" FontSize="12" TextWrapping="Wrap"
+                                       Foreground="{DynamicResource MutedBrush}" Margin="5,1,0,0" />
+
+                            <!-- Waiting for the approval in the browser -->
+                            <DockPanel Margin="5,8,0,0" Visibility="{Binding State, Converter={StaticResource VisibleWhen}, ConverterParameter=Connecting}">
+                                <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Content="Open page" Margin="2,-4,0,-4"
+                                        Command="{Binding OpenPageCommand}" ToolTip="Open the Kick sign-in page again" />
+                                <TextBlock VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource MutedBrush}" Text="Waiting for your browser…" />
+                            </DockPanel>
+
+                            <!-- Connected: which channel to write in -->
+                            <DockPanel Margin="5,8,2,0" Visibility="{Binding State, Converter={StaticResource VisibleWhen}, ConverterParameter=Connected}"
+                                       ToolTip="The channel whose chat you write in, as in kick.com/name. Leave empty for your own channel.">
+                                <TextBlock DockPanel.Dock="Left" Text="Channel" FontFamily="{StaticResource SmallFont}" FontSize="12"
+                                           Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                <Grid>
+                                    <TextBox x:Name="KickChannelBox" Text="{Binding Channel, UpdateSourceTrigger=LostFocus}" FontSize="12"
+                                             VerticalContentAlignment="Center" AutomationProperties.Name="Kick channel" KeyDown="NameBox_KeyDown" />
+                                    <TextBlock Text="{Binding ChannelHint}" IsHitTestVisible="False" Margin="12,0,0,0" FontSize="12"
+                                               VerticalAlignment="Center" Foreground="{DynamicResource TertiaryBrush}" TextTrimming="CharacterEllipsis"
+                                               Visibility="{Binding Text, ElementName=KickChannelBox, Converter={StaticResource VisibleWhen}, ConverterParameter=''}" />
+                                </Grid>
+                            </DockPanel>
+
+                            <!-- Connected: stop listening when the user's own stream ends (needs the OBS overlay on) -->
+                            <DockPanel Margin="5,10,2,0" Visibility="{Binding State, Converter={StaticResource VisibleWhen}, ConverterParameter=Connected}"
+                                       ToolTip="While you listen, WalkTalk asks Kick every 30 seconds whether your stream is live. Once it has ended (Kick can take a moment to say so), listening stops. Needs an OBS text template switched on.">
+                                <CheckBox DockPanel.Dock="Right" Margin="8,0,2,0" VerticalAlignment="Center"
+                                          IsChecked="{Binding StreamSwitch}" IsEnabled="{Binding ObsOn}"
+                                          AutomationProperties.Name="Stop listening when my stream ends">
+                                    <CheckBox.Style>
+                                        <Style TargetType="CheckBox" BasedOn="{StaticResource SwitchStyle}">
+                                            <Style.Triggers>
+                                                <Trigger Property="IsEnabled" Value="False">
+                                                    <Setter Property="Opacity" Value="0.4" />
+                                                </Trigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </CheckBox.Style>
+                                </CheckBox>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="I'm streaming" FontSize="12" FontWeight="SemiBold" />
+                                    <TextBlock Text="{Binding StreamEndHint}" FontFamily="{StaticResource SmallFont}" FontSize="11" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource MutedBrush}" />
+                                    <!-- What the last check found, while listening -->
+                                    <TextBlock Text="{Binding StreamStatus}" FontFamily="{StaticResource SmallFont}" FontSize="11" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource AccentHoverBrush}" Margin="0,2,0,0"
+                                               Visibility="{Binding StreamStatus, Converter={StaticResource VisibleUnless}, ConverterParameter=''}" />
+                                </StackPanel>
+                            </DockPanel>
+
+                            <DockPanel Margin="5,8,0,0">
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal"
+                                            Visibility="{Binding State, Converter={StaticResource VisibleWhen}, ConverterParameter=Connected}">
+                                    <Button Style="{StaticResource GhostButton}" Content="Disconnect" Margin="2,-4,0,-4"
+                                            Command="{Binding DisconnectCommand}" ToolTip="Sign out of Kick on this PC"
+                                            AutomationProperties.Name="Disconnect Kick" />
+                                    <Button Style="{StaticResource GhostButton}" Content="Test" Margin="2,-4,0,-4"
+                                            Command="{Binding TestCommand}" ToolTip="Post a test message in the chat"
+                                            AutomationProperties.Name="Test Kick" />
+                                </StackPanel>
+                                <Ellipse Width="7" Height="7" VerticalAlignment="Center" Margin="0,0,7,0">
+                                    <Ellipse.Style>
+                                        <Style TargetType="Ellipse">
+                                            <Setter Property="Fill" Value="{DynamicResource TertiaryBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Status}" Value="Sent">
+                                                    <Setter Property="Fill" Value="{DynamicResource SuccessBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding Status}" Value="Failed">
+                                                    <Setter Property="Fill" Value="{DynamicResource DangerBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Ellipse.Style>
+                                </Ellipse>
+                                <TextBlock Text="{Binding StatusText}" FontFamily="{StaticResource SmallFont}" FontSize="11"
+                                           VerticalAlignment="Center" TextWrapping="Wrap">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Status}" Value="Failed">
+                                                    <Setter Property="Foreground" Value="{DynamicResource DangerHoverBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </DockPanel>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
 
                 <!-- Undo after deleting a field: forgiveness instead of a confirmation dialog -->

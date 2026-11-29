@@ -1,0 +1,11 @@
+<Project>
+  <!-- WalkTalk's Kick app, built into WalkTalk so users only press Connect (see src/WhisperStt.Core/KickApi.cs).
+       1. On kick.com: Settings > Developer (two-factor authentication must be on), create an app.
+       2. Redirect URL: http://localhost:53134/kick/callback
+          Scopes: user:read, channel:read, chat:write
+       3. Copy this file to kick-app.props (it is git-ignored, never commit it) and paste the app's values below. -->
+  <PropertyGroup>
+    <KickClientId></KickClientId>
+    <KickClientSecret></KickClientSecret>
+  </PropertyGroup>
+</Project>

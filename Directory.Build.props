@@ -10,4 +10,7 @@
     <!-- Keep the product version plain ("1.0.0.0"), without the commit id .NET adds after a "+". -->
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
+  <!-- WalkTalk's Kick app (client ID and secret, see KickApi). Kept out of the public repository: copy
+       kick-app.example.props to kick-app.props and fill it in. Without it, Kick simply isn't offered. -->
+  <Import Project="$(MSBuildThisFileDirectory)kick-app.props" Condition="Exists('$(MSBuildThisFileDirectory)kick-app.props')" />
 </Project>

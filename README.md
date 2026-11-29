@@ -10,6 +10,7 @@ WalkTalk can also learn your voice: read a set of sentences aloud and it retrain
 - **Any app.** Click "Add field", then click a text box in any app. WalkTalk remembers it and writes there, optionally pressing Enter after each sentence.
 - **VRChat chatbox.** Sends each sentence to VRChat through OSC (127.0.0.1:9000), with the typing bubble while you speak.
 - **Twitch chat.** Connect your Twitch account (OAuth, in your browser) and each sentence is posted in the channel of your choice. The sign-in is stored encrypted for your Windows account only. With an OBS text template on, "I'm streaming" stops listening by itself when your stream ends.
+- **Kick chat.** The same for Kick: connect your Kick account (approved in your browser) and each sentence is posted in the channel of your choice, with "I'm streaming" to stop listening when your Kick stream ends. The sign-in is stored encrypted for your Windows account only.
 - **Voice commands.** Say "Clean" to empty the fields, or "Send" / "Enter" to press Enter.
 - **Word hints.** Names and terms Whisper should spell exactly (usernames, games, jargon).
 - **Word replacements.** Search the words the model knows and write something else in their place: an abbreviation, slang, an emoji.
@@ -131,7 +132,7 @@ The test tools never touch your real settings or recordings: they work on folder
 This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
 
 - Speech recognition, text-to-speech and voice training run entirely on your PC. No audio ever leaves it.
-- The text of a sentence is sent only to the destinations you switch on: Twitch chat (to Twitch, once you connect your account), VRChat (to the game on your own PC) and the OBS overlay (served on your own PC only).
+- The text of a sentence is sent only to the destinations you switch on: Twitch chat (to Twitch, once you connect your account), Kick chat (to Kick, likewise), VRChat (to the game on your own PC) and the OBS overlay (served on your own PC only).
 - The other connections are downloads you start: the speech model (from Hugging Face, through Whisper.net), the text-to-speech voices (from GitHub), the voice-training tools (from nuget.org and pytorch.org), and Google Fonts when you search for or install one (from fonts.google.com).
 
 ## Code signing policy
@@ -153,3 +154,7 @@ Releases are built from this repository by [GitHub Actions](.github/workflows/bu
 - Voice training needs an NVIDIA graphics card.
 - Releases are not code-signed yet (see [Code signing policy](#code-signing-policy)), so SmartScreen or Smart App Control may warn about or block them.
 - A voice command only works when said on its own: pause briefly before and after it.
+
+### Building with Kick
+
+Kick's sign-in needs the app's client secret, so it isn't in this repository. To build WalkTalk with Kick, create an app on kick.com (Settings > Developer, with two-factor authentication on), with the redirect URL `http://localhost:53134/kick/callback` and the scopes `user:read`, `channel:read` and `chat:write`. Then copy `kick-app.example.props` to `kick-app.props` (git-ignored) and paste the app's client ID and secret into it. Without that file the Kick card says it isn't available in that build.

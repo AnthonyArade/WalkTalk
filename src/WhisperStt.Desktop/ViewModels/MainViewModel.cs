@@ -31,10 +31,11 @@ public sealed class MainViewModel : ObservableObject
     private readonly DispatcherTimer _undoTimer = new() { Interval = TimeSpan.FromSeconds(8) };
     private (TargetViewModel Target, int Index)? _removed;
     private string _undoText = "";
-    // "Stop when my stream ends": while listening, Twitch is asked every 30 seconds whether the stream is live.
+    // "Stop when my stream ends": while listening, each platform with the option on (Twitch, Kick) is asked every
+    // 30 seconds whether the stream is live. Per platform: whether it has been seen live, and offline answers in a row.
     private readonly DispatcherTimer _streamTimer = new() { Interval = TimeSpan.FromSeconds(30) };
-    private bool _streamSeenLive, _checkingStream;
-    private int _streamOfflineChecks;
+    private readonly Dictionary<IStreamWatcher, (bool SeenLive, int OfflineChecks)> _streams = [];
+    private bool _checkingStream;
 
     private string? _selectedMicrophone;
     private string _selectedModel;
@@ -69,20 +70,22 @@ public sealed class MainViewModel : ObservableObject
             Post: Post));
         VrChat = new VrChatViewModel(state.VrChat, SaveState);
         Twitch = new TwitchViewModel(state, SaveState, Post);
+        Kick = new KickViewModel(state, SaveState, Post);
         Obs = new ObsViewModel(state, SaveState);
-        Twitch.ObsOn = Obs.AnyOn;
+        Twitch.ObsOn = Kick.ObsOn = Obs.AnyOn;
         Obs.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(ObsViewModel.AnyOn))
-                Twitch.ObsOn = Obs.AnyOn;
+                Twitch.ObsOn = Kick.ObsOn = Obs.AnyOn;
         };
         _streamTimer.Tick += async (_, _) => await CheckStreamAsync();
         // Switching the option (or OBS) on while listening checks right away instead of at the next tick.
-        Twitch.PropertyChanged += async (_, e) =>
-        {
-            if (e.PropertyName == nameof(TwitchViewModel.WatchesStream))
-                await CheckStreamAsync();
-        };
+        foreach (var platform in new System.ComponentModel.INotifyPropertyChanged[] { Twitch, Kick })
+            platform.PropertyChanged += async (_, e) =>
+            {
+                if (e.PropertyName == nameof(IStreamWatcher.WatchesStream))
+                    await CheckStreamAsync();
+            };
         Replacements = new ReplacementsViewModel(state.Replacements, () => SelectedModel, SaveState);
         ReadAloud = new ReadAloudViewModel(state, SaveState, Post);
         ReadAloud.ReadingChanged += OnReadingAloudChanged;
@@ -161,6 +164,9 @@ public sealed class MainViewModel : ObservableObject
     public ReplacementsViewModel Replacements { get; }
     public VrChatViewModel VrChat { get; }
     public TwitchViewModel Twitch { get; }
+    public KickViewModel Kick { get; }
+
+    private IEnumerable<IStreamWatcher> StreamWatchers => [Twitch, Kick];
     public ObsViewModel Obs { get; }
     public ICommand OpenHintsCommand { get; }
     public ICommand CloseHintsCommand { get; }
@@ -377,8 +383,7 @@ public sealed class MainViewModel : ObservableObject
             transcriber.StartMicrophone(deviceNumber);
             _transcriber = transcriber;
             IsListening = true;
-            _streamSeenLive = false;
-            _streamOfflineChecks = 0;
+            _streams.Clear();
             _streamTimer.Start();
             _ = CheckStreamAsync();
             StatusText = $"Listening on {SelectedMicrophone} · model {SelectedModel} on the {_engine.Backend} · {SelectedLanguage.Name}" +
@@ -394,55 +399,58 @@ public sealed class MainViewModel : ObservableObject
         }
     }
 
-    // Stops listening once the user's Twitch stream has ended. Listening may start before the stream does,
-    // so nothing happens until the stream has been seen live; and a stream that drops for a moment and comes
-    // back must not stop it, so it takes two "offline" answers in a row. What each check found is shown in
-    // the Twitch card.
+    // Stops listening once the user's stream has ended, on any platform with "I'm streaming" on (Twitch, Kick).
+    // Listening may start before the stream does, so nothing happens until the stream has been seen live; and a
+    // stream that drops for a moment and comes back must not stop it, so it takes two "offline" answers in a row.
+    // What each check found is shown in that platform's card.
     private async Task CheckStreamAsync()
     {
-        if (!IsListening || !Twitch.WatchesStream)
-        {
-            Twitch.StreamStatus = "";
-            return;
-        }
-        if (_checkingStream)
+        foreach (var platform in StreamWatchers.Where(p => !IsListening || !p.WatchesStream))
+            platform.StreamStatus = "";
+        var watched = StreamWatchers.Where(p => IsListening && p.WatchesStream).ToList();
+        if (watched.Count == 0 || _checkingStream)
             return;
         _checkingStream = true;
         try
         {
-            if (Twitch.StreamStatus.Length == 0)
-                Twitch.StreamStatus = "Checking your stream…";
-            var (live, problem) = await Twitch.IsLiveAsync();
-            if (!IsListening || !Twitch.WatchesStream)
+            foreach (var platform in watched)
             {
-                Twitch.StreamStatus = "";
+                if (platform.StreamStatus.Length == 0)
+                    platform.StreamStatus = "Checking your stream…";
+                var (live, problem) = await platform.IsLiveAsync();
+                if (!IsListening || !platform.WatchesStream)
+                {
+                    platform.StreamStatus = "";
+                    continue;
+                }
+                var time = DateTime.Now.ToString("HH:mm:ss");
+                var (seenLive, offline) = _streams.GetValueOrDefault(platform);
+                if (live is null)
+                {
+                    platform.StreamStatus = $"Couldn't check your stream ({problem}) · {time}";
+                    continue;
+                }
+                if (live.Value)
+                {
+                    _streams[platform] = (true, 0);
+                    platform.StreamStatus = $"Your stream is live · checked {time}";
+                    continue;
+                }
+                if (!seenLive)
+                {
+                    platform.StreamStatus = $"Your stream isn't live yet · checked {time}";
+                    continue;
+                }
+                _streams[platform] = (true, ++offline);
+                if (offline < 2)
+                {
+                    platform.StreamStatus = $"Your stream looks offline · checking again to be sure · {time}";
+                    continue;
+                }
+                await StopAsync();
+                StatusText = $"Your {platform.Platform} stream ended, so listening stopped.";
                 return;
             }
-            var time = DateTime.Now.ToString("HH:mm:ss");
-            if (live is null)
-            {
-                Twitch.StreamStatus = $"Couldn't check your stream ({problem}) · {time}";
-                return;
-            }
-            if (live.Value)
-            {
-                _streamSeenLive = true;
-                _streamOfflineChecks = 0;
-                Twitch.StreamStatus = $"Your stream is live · checked {time}";
-                return;
-            }
-            if (!_streamSeenLive)
-            {
-                Twitch.StreamStatus = $"Your stream isn't live yet · checked {time}";
-                return;
-            }
-            if (++_streamOfflineChecks < 2)
-            {
-                Twitch.StreamStatus = $"Your stream looks offline · checking again to be sure · {time}";
-                return;
-            }
-            await StopAsync();
-            StatusText = "Your Twitch stream ended, so listening stopped.";
         }
         finally
         {
@@ -457,7 +465,8 @@ public sealed class MainViewModel : ObservableObject
             return;
         _transcriber = null;
         _streamTimer.Stop();
-        Twitch.StreamStatus = "";
+        foreach (var platform in StreamWatchers)
+            platform.StreamStatus = "";
 
         StatusText = "Finishing the last sentence…";
         await transcriber.DisposeAsync();
@@ -495,6 +504,7 @@ public sealed class MainViewModel : ObservableObject
         VrChat.Dispose();
         _streamTimer.Stop();
         Twitch.Shutdown();
+        Kick.Shutdown();
         Obs.Dispose();
     }
 
@@ -524,10 +534,13 @@ public sealed class MainViewModel : ObservableObject
         var deliveries = targets.Select(t => new DeliveryViewModel(t.Name)).ToList();
         var vrChat = VrChat.IsOn ? new DeliveryViewModel(VrChatViewModel.Name) : null;
         var twitch = Twitch.IsActive ? new DeliveryViewModel(TwitchViewModel.Name) : null;
+        var kick = Kick.IsActive ? new DeliveryViewModel(KickViewModel.Name) : null;
         if (vrChat is not null)
             deliveries.Add(vrChat);
         if (twitch is not null)
             deliveries.Add(twitch);
+        if (kick is not null)
+            deliveries.Add(kick);
         Transcript.Add(new TranscriptLine(_sessionStart + segment.Start, text, deliveries, command,
             heard: segment.Text, clip: segment.Clip, language: _reviewLanguage ?? "", review: _reviewActions));
         ForgetOldAudio();
@@ -537,6 +550,8 @@ public sealed class MainViewModel : ObservableObject
             VrChat.Deliver(command, text, vrChat);
         if (twitch is not null)
             Twitch.Deliver(command, text, twitch);
+        if (kick is not null)
+            Kick.Deliver(command, text, kick);
         if (command is null)
         {
             ReadAloud.Speak(text);
@@ -811,11 +826,12 @@ public sealed class MainViewModel : ObservableObject
                 Targets = Targets.Select(t => new TargetState { Name = t.Name, IsOn = t.IsOn, PressEnter = t.PressEnter, Target = t.Info }).ToList()
             };
             // These are null only while the constructor is still running; keep what was loaded then.
-            if (VoiceTraining is null || ReadAloud is null || Replacements is null || VrChat is null || Twitch is null || Obs is null)
+            if (VoiceTraining is null || ReadAloud is null || Replacements is null || VrChat is null || Twitch is null || Kick is null || Obs is null)
                 return;
             state.Replacements = Replacements.Items.ToList();
             state.VrChat = VrChat.IsOn;
             Twitch.WriteTo(state);
+            Kick.WriteTo(state);
             Obs.WriteTo(state);
             VoiceTraining.WriteTo(state);
             ReadAloud.WriteTo(state);

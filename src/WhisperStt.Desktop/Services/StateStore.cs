@@ -38,6 +38,10 @@ public sealed class AppState
     public string TwitchChannel { get; set; } = "";
     // Stop listening when the user's own Twitch stream ends (only while an OBS text template is on).
     public bool TwitchStopOnStreamEnd { get; set; }
+    // The built-in Kick chat destination, like Twitch's. The sign-in is kept apart, encrypted (KickTokenStore).
+    public bool KickOn { get; set; }
+    public string KickChannel { get; set; } = "";
+    public bool KickStopOnStreamEnd { get; set; }
     // The OBS overlay: its canvases and the port it is served on. (Obs and ObsOn hold the single canvas of
     // earlier versions; they are read once and turned into the first canvas.)
     public List<WhisperStt.Core.Obs.OverlayStyle> ObsCanvases { get; set; } = [];

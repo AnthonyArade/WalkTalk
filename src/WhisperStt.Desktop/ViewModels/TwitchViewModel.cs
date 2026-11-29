@@ -13,9 +13,10 @@ public enum TwitchState { Disconnected, Connecting, Connected }
 // The built-in Twitch destination: once the user has connected their Twitch account, every sentence is
 // posted as a chat message in the chosen channel. Sign-in is OAuth 2: the user approves WalkTalk on
 // twitch.tv in their browser, and the app only ever holds a token that allows writing chat messages.
-public sealed class TwitchViewModel : ObservableObject
+public sealed class TwitchViewModel : ObservableObject, IStreamWatcher
 {
     public const string Name = "Twitch";
+    public string Platform => Name;
 
     // Settable so tests don't open a real browser.
     public static Action<string> OpenBrowser { get; set; } = url => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });

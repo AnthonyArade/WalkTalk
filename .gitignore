@@ -12,3 +12,6 @@ publish/
 # Python caches (voice training script)
 __pycache__/
 *.pyc
+
+# WalkTalk's Kick app secret (see kick-app.example.props)
+kick-app.props

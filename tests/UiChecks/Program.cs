@@ -37,6 +37,9 @@ public static class Program
             File.Copy(file, Path.Combine(voice, Path.GetFileName(file)));
         StateStore.FilePath = Path.Combine(sandbox, "desktop-state.json");
         TwitchTokenStore.FilePath = Path.Combine(sandbox, "twitch-sign-in.bin");
+        KickTokenStore.FilePath = Path.Combine(sandbox, "kick-sign-in.bin");
+        KickApi.AuthBase = "http://127.0.0.1:9/kick";
+        KickApi.ApiBase = "http://127.0.0.1:9/kick/public/v1";
         VoiceDataset.Root = Path.Combine(sandbox, "voice");
         PersonalModel.Directory = Path.Combine(sandbox, "models");
         WhisperStt.Core.Obs.GoogleFonts.Directory = Path.Combine(sandbox, "fonts");
@@ -82,6 +85,94 @@ public static class Program
                     await context.Response.OutputStream.WriteAsync(body);
                     context.Response.Close();
                 }
+            });
+        }
+        // The Kick check: a stand-in for Kick's sign-in and API that checks what a real one would (the client
+        // secret, the PKCE proof, the token), a made-up Kick app, and an OBS text template on (on its own port).
+        var kickCheck = args.Length > 3 && args[3] == "kick";
+        var kickLive = false;
+        var kickNotSent = false;
+        var kickExpireOnce = false;
+        string kickChallenge = "";
+        var kickChat = new List<string>();
+        var kickLog = new List<string>();
+        if (kickCheck)
+        {
+            File.WriteAllText(StateStore.FilePath, "{ \"ObsPort\": 7494, \"ObsCanvases\": [ { \"Id\": \"k1\", \"IsOn\": true } ] }");
+            KickApi.AuthBase = "http://127.0.0.1:9141";
+            KickApi.ApiBase = "http://127.0.0.1:9141/public/v1";
+            KickApi.ClientId = "test-id";
+            KickApi.ClientSecret = "test-secret";
+            var fake = new HttpListener();
+            fake.Prefixes.Add("http://127.0.0.1:9141/");
+            fake.Start();
+            var access = "kick-access";
+            _ = Task.Run(async () =>
+            {
+                while (fake.IsListening)
+                {
+                    var context = await fake.GetContextAsync();
+                    var request = context.Request;
+                    var path = request.Url!.AbsolutePath;
+                    var body = await new StreamReader(request.InputStream).ReadToEndAsync();
+                    var form = System.Web.HttpUtility.ParseQueryString(request.ContentType?.StartsWith("application/x-www-form-urlencoded") == true ? body : "");
+                    var bearer = request.Headers["Authorization"];
+                    int status = 200;
+                    string reply;
+                    lock (kickLog) kickLog.Add($"{request.HttpMethod} {path}{request.Url.Query}");
+                    if (path == "/oauth/token" && form["grant_type"] == "authorization_code")
+                    {
+                        var proof = Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.ASCII.GetBytes(form["code_verifier"] ?? "")))
+                            .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+                        var ok = form["client_id"] == "test-id" && form["client_secret"] == "test-secret" && form["code"] == "the-code" &&
+                                 proof == kickChallenge && form["redirect_uri"] == KickApi.RedirectUri;
+                        status = ok ? 200 : 400;
+                        reply = ok ? "{\"access_token\":\"kick-access\",\"refresh_token\":\"kick-refresh\",\"expires_in\":3600,\"token_type\":\"Bearer\",\"scope\":\"user:read channel:read chat:write\"}"
+                                   : "{\"message\":\"bad code exchange\"}";
+                    }
+                    else if (path == "/oauth/token" && form["grant_type"] == "refresh_token")
+                    {
+                        var ok = form["refresh_token"] == "kick-refresh" && form["client_secret"] == "test-secret";
+                        if (ok) access = "kick-access-2";
+                        status = ok ? 200 : 400;
+                        reply = ok ? "{\"access_token\":\"kick-access-2\",\"expires_in\":3600,\"token_type\":\"Bearer\"}" : "{\"message\":\"bad refresh\"}";
+                    }
+                    else if (path == "/oauth/revoke") reply = "OK";
+                    else if (bearer != $"Bearer {access}" || (kickExpireOnce && path == "/public/v1/chat"))
+                    {
+                        kickExpireOnce = false;
+                        status = 401;
+                        reply = "{\"message\":\"Unauthorized\"}";
+                    }
+                    else if (path == "/public/v1/users") reply = "{\"data\":[{\"user_id\":777,\"name\":\"tester\",\"email\":\"\"}],\"message\":\"OK\"}";
+                    else if (path == "/public/v1/channels" && request.QueryString["slug"] == "other") reply = "{\"data\":[{\"broadcaster_user_id\":888,\"slug\":\"other\"}]}";
+                    else if (path == "/public/v1/channels" && request.QueryString["slug"] is not null) reply = "{\"data\":[]}";
+                    else if (path == "/public/v1/channels" && request.QueryString["broadcaster_user_id"] == "777")
+                        reply = $"{{\"data\":[{{\"broadcaster_user_id\":777,\"slug\":\"tester\",\"stream\":{{\"is_live\":{(kickLive ? "true" : "false")},\"key\":\"secret-key\"}}}}]}}";
+                    else if (path == "/public/v1/chat" && request.HttpMethod == "POST")
+                    {
+                        lock (kickChat) kickChat.Add(body);
+                        reply = $"{{\"data\":{{\"is_sent\":{(kickNotSent ? "false" : "true")},\"message_id\":\"00000000-0000-0000-0000-000000000001\"}},\"message\":\"OK\"}}";
+                    }
+                    else { status = 404; reply = "{\"message\":\"not found\"}"; }
+                    var bytes = System.Text.Encoding.UTF8.GetBytes(reply);
+                    context.Response.StatusCode = status;
+                    context.Response.ContentType = "application/json";
+                    await context.Response.OutputStream.WriteAsync(bytes);
+                    context.Response.Close();
+                }
+            });
+            // The "browser": a wrong answer first (another sign-in's state), then Kick's real answer.
+            KickViewModel.OpenBrowser = url => _ = Task.Run(async () =>
+            {
+                var query = System.Web.HttpUtility.ParseQueryString(new Uri(url).Query);
+                kickChallenge = query["code_challenge"] ?? "";
+                lock (kickLog) kickLog.Add($"browser opened: scope=\"{query["scope"]}\" method={query["code_challenge_method"]} redirect={query["redirect_uri"]}");
+                using var browser = new System.Net.Http.HttpClient();
+                var wrong = await browser.GetAsync($"{query["redirect_uri"]}?code=stolen&state=not-the-one");
+                lock (kickLog) kickLog.Add($"wrong state answered {(int)wrong.StatusCode}");
+                var page = await browser.GetStringAsync($"{query["redirect_uri"]}?code=the-code&state={query["state"]}");
+                lock (kickLog) kickLog.Add($"browser shows: {System.Text.RegularExpressions.Regex.Match(page, "<p[^>]*>(.*?)</p>").Groups[1].Value}");
             });
         }
         Directory.CreateDirectory(args[2]);
@@ -204,6 +295,78 @@ public static class Program
                     Console.WriteLine($"font file served: {served.StatusCode} {served.Content.Headers.ContentType} {served.Content.Headers.ContentLength} bytes");
                     host.Close();
                     obsVm.IsOpen = false;
+                    window.Closed += (_, _) => app.Shutdown();
+                    window.Close();
+                    return;
+                }
+                if (kickCheck)
+                {
+                    var kick = vm.Kick;
+                    Console.WriteLine($"kick: available {KickApi.IsAvailable}, state {kick.State}, detail \"{kick.Detail}\", obs on {kick.ObsOn}");
+                    Shot("k1-card.png");
+                    kick.ConnectCommand.Execute(null);
+                    for (int i = 0; i < 100 && kick.State != TwitchState.Connected && kick.Status != TargetStatus.Failed; i++) await Task.Delay(100);
+                    lock (kickLog) foreach (var l in kickLog) Console.WriteLine($"   {l}");
+                    Console.WriteLine($"after connect: {kick.State}, on {kick.IsOn}, \"{kick.Detail}\", \"{kick.StatusText}\", hint \"{kick.ChannelHint}\", token file {File.Exists(KickTokenStore.FilePath)}");
+                    Shot("k2-connected.png");
+
+                    async Task KickSay(string text, string label)
+                    {
+                        kick.Deliver(null, text, null);
+                        for (int i = 0; i < 50; i++) { await Task.Delay(100); if (kick.StatusText.StartsWith("Sent") || kick.Status == TargetStatus.Failed) break; }
+                        string last; lock (kickChat) last = kickChat.LastOrDefault() ?? "";
+                        Console.WriteLine($"{label}: \"{kick.StatusText}\" | posted {last}");
+                    }
+                    await KickSay("Hello Kick chat!", "own channel");
+                    kick.Channel = "other";
+                    await KickSay("Hello other channel", "other channel");
+                    kick.Channel = "nobody";
+                    await KickSay("Lost", "unknown channel");
+                    kick.Channel = "";
+                    kickExpireOnce = true;
+                    await KickSay("After the token ran out", "token renewed");
+                    kickNotSent = true;
+                    await KickSay("Filtered", "not posted");
+                    kickNotSent = false;
+                    await KickSay(new string('a', 520) + " 😀", "long message");
+                    string longOne; lock (kickChat) longOne = kickChat.Last();
+                    var content = System.Text.Json.JsonDocument.Parse(longOne).RootElement.GetProperty("content").GetString()!;
+                    Console.WriteLine($"   long message sent as {new System.Globalization.StringInfo(content).LengthInTextElements} characters, ends with \"{content[^3..]}\"");
+
+                    // I'm streaming, on Kick
+                    kick.StopOnStreamEnd = true;
+                    Console.WriteLine($"I'm streaming: watches {kick.WatchesStream} | {kick.StreamEndHint}");
+                    await Task.Delay(200);
+                    {
+                        var card = (FrameworkElement)window.FindName("KickCard");
+                        var stack = new Stack<DependencyObject>([card]);
+                        while (stack.Count > 0)
+                        {
+                            var node = stack.Pop();
+                            if (node is CheckBox cb) Console.WriteLine($"   switch \"{System.Windows.Automation.AutomationProperties.GetName(cb)}\" checked {cb.IsChecked} enabled {cb.IsEnabled} visible {cb.IsVisible}");
+                            for (int c = 0; c < VisualTreeHelper.GetChildrenCount(node); c++) stack.Push(VisualTreeHelper.GetChild(node, c));
+                        }
+                        Console.WriteLine($"   StreamSwitch {kick.StreamSwitch}");
+                    }
+                    var listening = typeof(MainViewModel).GetProperty(nameof(MainViewModel.IsListening))!;
+                    var check = typeof(MainViewModel).GetMethod("CheckStreamAsync", BindingFlags.NonPublic | BindingFlags.Instance)!;
+                    listening.SetValue(vm, true);
+                    typeof(MainViewModel).GetProperty(nameof(MainViewModel.StatusText))!.SetValue(vm, "listening");
+                    foreach (var (live, label) in new[] { (false, "not live yet"), (true, "live"), (false, "offline 1"), (false, "offline 2") })
+                    {
+                        kickLive = live;
+                        await (Task)check.Invoke(vm, null)!;
+                        Console.WriteLine($"stream {label,-12} -> status \"{vm.StatusText}\" | card \"{kick.StreamStatus}\"");
+                    }
+                    Shot("k3-streaming.png");
+                    var kickSaved = StateStore.Load();
+                    Console.WriteLine($"saved: on {kickSaved.KickOn}, channel \"{kickSaved.KickChannel}\", stop on end {kickSaved.KickStopOnStreamEnd}; stream key in the log: {kickLog.Any(l => l.Contains("secret-key"))}");
+                    kick.DisconnectCommand.Execute(null);
+                    await Task.Delay(500);
+                    lock (kickLog) Console.WriteLine($"after disconnect: {kick.State}, token file {File.Exists(KickTokenStore.FilePath)}, revoke asked {kickLog.Any(l => l.StartsWith("POST /oauth/revoke"))}");
+                    // a build without the Kick app
+                    KickApi.ClientSecret = "";
+                    Console.WriteLine($"without the app: can connect {kick.ConnectCommand.CanExecute(null)}, detail \"{kick.Detail}\"");
                     window.Closed += (_, _) => app.Shutdown();
                     window.Close();
                     return;
