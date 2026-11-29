@@ -24,8 +24,8 @@ public sealed class TwitchException(string message, bool signInLost = false) : E
 // through the Helix API. The app never sees the user's password.
 public static class TwitchApi
 {
-    // The only permission asked for: write chat messages as the user.
-    public const string Scopes = "user:write:chat";
+    // Write chat messages as the user, and see channel point redemptions on their channel (for the Funny mode).
+    public const string Scopes = "user:write:chat channel:read:redemptions";
     public const int MaxMessageLength = 500;
 
     // WalkTalk's own application ID from dev.twitch.tv (client type "Public"). An ID is not a secret.
@@ -135,6 +135,31 @@ public static class TwitchApi
                 : null;
             throw new TwitchException($"Twitch didn't post it: {reason ?? "no reason given"}");
         }
+    }
+
+    // Asks Twitch to send the user's channel point redemptions to an EventSub WebSocket session.
+    public static async Task SubscribeRedemptionsAsync(string clientId, TwitchSession session, string sessionId, CancellationToken ct = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{ApiBase}/eventsub/subscriptions")
+        {
+            Content = JsonContent.Create(new
+            {
+                type = "channel.channel_points_custom_reward_redemption.add",
+                version = "1",
+                condition = new { broadcaster_user_id = session.UserId },
+                transport = new { method = "websocket", session_id = sessionId }
+            })
+        };
+        using var response = await SendAsync(request, clientId, session, ct).ConfigureAwait(false);
+        var json = await ReadAsync(response, ct).ConfigureAwait(false);
+        if (response.IsSuccessStatusCode)
+            return;
+        throw response.StatusCode switch
+        {
+            HttpStatusCode.Unauthorized => new UnauthorizedAccessException(Message(json)),
+            HttpStatusCode.Forbidden => new TwitchException("Twitch won't share channel point redemptions: they need an affiliate or partner channel, and your permission (disconnect and connect Twitch again)."),
+            _ => new TwitchException($"Twitch refused to share redemptions: {Message(json)}")
+        };
     }
 
     // Tells Twitch to forget the sign-in. Best effort: the local copy is deleted either way.

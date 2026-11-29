@@ -175,6 +175,67 @@ public static class Program
                 lock (kickLog) kickLog.Add($"browser shows: {System.Text.RegularExpressions.Regex.Match(page, "<p[^>]*>(.*?)</p>").Groups[1].Value}");
             });
         }
+        // The Funny check: stand-ins for Twitch's EventSub WebSocket (and its subscription call) and Kick's redemption
+        // list, with made-up sign-ins for both.
+        var funnyCheck = args.Length > 3 && args[3] == "funny";
+        var funnyLog = new List<string>();
+        var eventSockets = new List<System.Net.WebSockets.WebSocket>();
+        var kickRedemptions = new List<string>(); // JSON redemption objects shown as pending
+        if (funnyCheck)
+        {
+            File.WriteAllText(StateStore.FilePath, "{ \"ObsPort\": 7497 }");
+            TwitchTokenStore.Save(new TwitchSession("access", "refresh", DateTime.UtcNow.AddHours(4), "4242", "tester"));
+            KickTokenStore.Save(new KickSession("kick-access", "kick-refresh", DateTime.UtcNow.AddHours(4), 777, "tester"));
+            TwitchApi.ApiBase = "http://127.0.0.1:9161/helix";
+            TwitchRedemptions.WebSocketUrl = "ws://127.0.0.1:9161/ws";
+            KickApi.ApiBase = "http://127.0.0.1:9161/public/v1";
+            KickViewModel.RedemptionCheckInterval = TimeSpan.FromMilliseconds(300);
+            var fake = new HttpListener();
+            fake.Prefixes.Add("http://127.0.0.1:9161/");
+            fake.Start();
+            _ = Task.Run(async () =>
+            {
+                while (fake.IsListening)
+                {
+                    var context = await fake.GetContextAsync();
+                    var request = context.Request;
+                    var path = request.Url!.AbsolutePath;
+                    if (request.IsWebSocketRequest)
+                    {
+                        var ws = (await context.AcceptWebSocketAsync(null)).WebSocket;
+                        lock (eventSockets) eventSockets.Add(ws);
+                        lock (funnyLog) funnyLog.Add($"websocket connected at {path}{request.Url.Query}");
+                        var welcome = $"{{\"metadata\":{{\"message_id\":\"w\",\"message_type\":\"session_welcome\"}},\"payload\":{{\"session\":{{\"id\":\"session-{path.Trim('/')}\",\"keepalive_timeout_seconds\":30}}}}}}";
+                        await ws.SendAsync(System.Text.Encoding.UTF8.GetBytes(welcome), System.Net.WebSockets.WebSocketMessageType.Text, true, default);
+                        _ = Task.Run(async () => { var b = new byte[1024]; try { while (ws.State == System.Net.WebSockets.WebSocketState.Open) await ws.ReceiveAsync(b, default); } catch { } });
+                        continue;
+                    }
+                    var body = await new StreamReader(request.InputStream).ReadToEndAsync();
+                    int status = 200;
+                    string reply = "{}";
+                    if (path == "/helix/eventsub/subscriptions")
+                    {
+                        lock (funnyLog) funnyLog.Add($"subscribe: {body}");
+                        status = request.Headers["Authorization"] == "Bearer access" ? 202 : 401;
+                    }
+                    else if (path == "/public/v1/channels/rewards/redemptions")
+                    {
+                        var wanted = request.QueryString["status"];
+                        lock (kickRedemptions)
+                            reply = wanted == "pending"
+                                ? $"{{\"data\":[{{\"reward\":{{\"id\":\"r\",\"title\":\"UwU mode\",\"cost\":100}},\"redemptions\":[{string.Join(",", kickRedemptions)}]}}],\"message\":\"OK\"}}"
+                                : "{\"data\":[],\"message\":\"OK\"}";
+                    }
+                    else if (path == "/public/v1/users") reply = $"{{\"data\":[{{\"user_id\":{request.QueryString["id"]},\"name\":\"kickfan\"}}]}}";
+                    else status = 404;
+                    var bytes = System.Text.Encoding.UTF8.GetBytes(reply);
+                    context.Response.StatusCode = status;
+                    context.Response.ContentType = "application/json";
+                    await context.Response.OutputStream.WriteAsync(bytes);
+                    context.Response.Close();
+                }
+            });
+        }
         Directory.CreateDirectory(args[2]);
         var learn = args.Length > 3 && args[3] == "learn";
         Console.WriteLine($"voice model in the sandbox: {PersonalModel.Exists}, info: {PersonalModel.Info is not null}, files known: {PersonalModel.Info?.Files?.Count}");
@@ -295,6 +356,158 @@ public static class Program
                     Console.WriteLine($"font file served: {served.StatusCode} {served.Content.Headers.ContentType} {served.Content.Headers.ContentLength} bytes");
                     host.Close();
                     obsVm.IsOpen = false;
+                    window.Closed += (_, _) => app.Shutdown();
+                    window.Close();
+                    return;
+                }
+                if (args.Length > 3 && args[3] == "commands")
+                {
+                    // ---- voice commands for WalkTalk itself: Twitch and Kick on and off, stop listening
+                    TwitchTokenStore.Save(new TwitchSession("access", "refresh", DateTime.UtcNow.AddHours(4), "4242", "tester"));
+                    KickTokenStore.Save(new KickSession("kick-access", "kick-refresh", DateTime.UtcNow.AddHours(4), 777, "tester"));
+                    var connectedVm = new MainViewModel(); // loads the made-up sign-ins
+                    var onTranscribed = typeof(MainViewModel).GetMethod("OnTranscribed", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                    void SayTo(MainViewModel m, string text) => onTranscribed.Invoke(m, [new TranscriptSegment(TimeSpan.Zero, TimeSpan.FromSeconds(1), text, 0.9f)]);
+                    foreach (var phrase in new[] { "Twitch off.", "Turn on Twitch!", "turn twitch chat off", "Kick off", "Turn Kick on.", "Kick chat off!", "Let's kick off the stream." })
+                    {
+                        SayTo(connectedVm, phrase);
+                        var said = connectedVm.Transcript.Last();
+                        Console.WriteLine($"\"{phrase}\" -> command \"{said.CommandText}\", sent to {said.Deliveries.Count} | twitch on {connectedVm.Twitch.IsOn}, kick on {connectedVm.Kick.IsOn} | \"{connectedVm.StatusText}\"");
+                    }
+                    var listening = typeof(MainViewModel).GetProperty(nameof(MainViewModel.IsListening))!;
+                    listening.SetValue(connectedVm, true);
+                    SayTo(connectedVm, "Stop listening.");
+                    await Task.Delay(300);
+                    Console.WriteLine($"\"Stop listening.\" -> command \"{connectedVm.Transcript.Last().CommandText}\" | \"{connectedVm.StatusText}\"");
+                    // not connected
+                    TwitchTokenStore.Clear();
+                    KickTokenStore.Clear();
+                    var signedOut = new MainViewModel();
+                    SayTo(signedOut, "Twitch on");
+                    Console.WriteLine($"signed out, \"Twitch on\" -> twitch on {signedOut.Twitch.IsOn} | \"{signedOut.StatusText}\"");
+                    foreach (var word in new[] { "Clean", "Send.", "stop listening please" })
+                        Console.WriteLine($"match \"{word}\" -> {WhisperStt.Core.VoiceCommands.Match(word)?.ToString() ?? "(text)"}");
+                    await connectedVm.ShutdownAsync();
+                    await signedOut.ShutdownAsync();
+                    window.Closed += (_, _) => app.Shutdown();
+                    window.Close();
+                    return;
+                }
+                if (funnyCheck)
+                {
+                    var funny = vm.Funny;
+                    var onTranscribed = typeof(MainViewModel).GetMethod("OnTranscribed", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                    void SayIt(string text) => onTranscribed.Invoke(vm, [new TranscriptSegment(TimeSpan.Zero, TimeSpan.FromSeconds(1), text, 0.9f)]);
+                    foreach (var e in funny.Effects) Console.WriteLine($"effect {e.Title}: reward \"{e.RewardTitle}\", sample \"{e.Sample}\"");
+                    SayIt("Hello chat, I really love you.");
+                    Console.WriteLine($"uwu off -> transcript \"{vm.Transcript.Last().Text}\"");
+                    funny.Uwu.IsOn = true;
+                    SayIt("Hello chat, I really love you.");
+                    Console.WriteLine($"uwu on  -> transcript \"{vm.Transcript.Last().Text}\" | summary \"{funny.Summary}\"");
+                    SayIt("clean");
+                    Console.WriteLine($"a voice command stays as said -> \"{vm.Transcript.Last().Text}\"");
+                    funny.Pirate.IsOn = true;
+                    SayIt("Hello chat, I really love you.");
+                    Console.WriteLine($"uwu + pirate -> \"{vm.Transcript.Last().Text}\" | summary \"{funny.Summary}\"");
+                    funny.Drunk.IsOn = true;
+                    SayIt("Hello chat, I really love you.");
+                    Console.WriteLine($"all three -> \"{vm.Transcript.Last().Text}\" | summary \"{funny.Summary}\"");
+                    funny.Pirate.IsOn = false; funny.Drunk.IsOn = false;
+                    funny.Uwu.IsOn = false;
+                    funny.OpenCommand.Execute(null);
+                    await Task.Delay(700);
+                    Shot("u1-dialog.png");
+
+                    // rewards
+                    Console.WriteLine($"wrong name: {funny.Redeemed("Twitch", "Hydrate", "viewer")}, platform off: {funny.Redeemed("Twitch", "UwU mode", "viewer")}");
+                    funny.TwitchRedeem = true;
+                    funny.KickRedeem = true;
+                    Console.WriteLine($"right one: {funny.Redeemed("Twitch", "uwu MODE", "bob")} -> active {funny.Uwu.IsActive}, \"{funny.Summary}\", \"{funny.Uwu.RedeemedText}\"");
+                    funny.Redeemed("Kick", "UwU mode", "alice");
+                    Console.WriteLine($"twice -> \"{funny.Summary}\", \"{funny.Uwu.RedeemedText}\"");
+                    Console.WriteLine($"pirate reward: {funny.Redeemed("Kick", "pirate mode", "carl")} -> \"{funny.Summary}\", \"{funny.Pirate.RedeemedText}\"");
+                    funny.Pirate.StopCommand.Execute(null);
+                    funny.Uwu.StopCommand.Execute(null);
+                    Console.WriteLine($"stopped -> active {funny.AnyActive}, \"{funny.Summary}\"");
+
+                    // Twitch: the subscription, a redemption, Twitch moving the connection, and another redemption
+                    async Task Send(System.Net.WebSockets.WebSocket ws, string json) =>
+                        await ws.SendAsync(System.Text.Encoding.UTF8.GetBytes(json), System.Net.WebSockets.WebSocketMessageType.Text, true, default);
+                    string Redemption(string title, string viewer) =>
+                        $"{{\"metadata\":{{\"message_type\":\"notification\",\"subscription_type\":\"channel.channel_points_custom_reward_redemption.add\"}},\"payload\":{{\"subscription\":{{}},\"event\":{{\"id\":\"e1\",\"user_name\":\"{viewer}\",\"user_input\":\"\",\"reward\":{{\"id\":\"r1\",\"title\":\"{title}\",\"cost\":100}}}}}}}}";
+                    for (int i = 0; i < 50 && vm.Twitch.RedemptionStatus != "Listening for redemptions"; i++) await Task.Delay(100);
+                    Console.WriteLine($"twitch: \"{vm.Twitch.RedemptionStatus}\"");
+                    System.Net.WebSockets.WebSocket firstSocket; lock (eventSockets) firstSocket = eventSockets[0];
+                    await Send(firstSocket, Redemption("UwU mode", "TwitchViewer"));
+                    await Task.Delay(500);
+                    Console.WriteLine($"twitch redemption -> active {funny.Uwu.IsActive}, \"{funny.Uwu.RedeemedText}\"");
+                    funny.Uwu.StopCommand.Execute(null);
+                    await Send(firstSocket, "{\"metadata\":{\"message_type\":\"session_reconnect\"},\"payload\":{\"session\":{\"id\":\"s\",\"reconnect_url\":\"ws://127.0.0.1:9161/moved\"}}}");
+                    for (int i = 0; i < 30; i++) { await Task.Delay(100); lock (eventSockets) if (eventSockets.Count > 1) break; }
+                    await Task.Delay(300);
+                    System.Net.WebSockets.WebSocket secondSocket; lock (eventSockets) secondSocket = eventSockets.Last();
+                    await Send(secondSocket, Redemption("UwU mode", "AfterTheMove"));
+                    await Task.Delay(500);
+                    Console.WriteLine($"after Twitch moved the connection -> \"{funny.Uwu.RedeemedText}\"");
+                    funny.Uwu.StopCommand.Execute(null);
+
+                    // Kick: one redemption already there (ignored), then a new one
+                    lock (kickRedemptions) kickRedemptions.Add("{\"id\":\"old\",\"redeemed_at\":\"2026-11-29T09:00:00Z\",\"redeemer\":{\"user_id\":5},\"status\":\"pending\",\"user_input\":\"\"}");
+                    funny.KickRedeem = false; funny.KickRedeem = true; // start afresh with the old one present
+                    for (int i = 0; i < 30 && vm.Kick.RedemptionStatus != "Listening for redemptions"; i++) await Task.Delay(100);
+                    await Task.Delay(700);
+                    Console.WriteLine($"kick: \"{vm.Kick.RedemptionStatus}\", active after the old one {funny.Uwu.IsActive}");
+                    lock (kickRedemptions) kickRedemptions.Add("{\"id\":\"new\",\"redeemed_at\":\"2026-11-29T12:00:00Z\",\"redeemer\":{\"user_id\":6},\"status\":\"pending\",\"user_input\":\"\"}");
+                    for (int i = 0; i < 30 && !funny.Uwu.IsActive; i++) await Task.Delay(100);
+                    Console.WriteLine($"kick redemption -> active {funny.Uwu.IsActive}, \"{funny.Uwu.RedeemedText}\"");
+                    Shot("u2-redeemed.png");
+                    lock (funnyLog) foreach (var l in funnyLog) Console.WriteLine($"   {(l.Length > 200 ? l[..200] : l)}");
+                    funny.TwitchRedeem = false;
+                    await Task.Delay(300);
+                    var funnySaved = StateStore.Load();
+                    Console.WriteLine($"saved: uwu {funnySaved.FunnyUwu}, twitch {funnySaved.FunnyTwitchRedeem}, kick {funnySaved.FunnyKickRedeem}, reward \"{funnySaved.FunnyRewardTitle}\" {funnySaved.FunnyRewardMinutes} min | twitch status now \"{vm.Twitch.RedemptionStatus}\"");
+                    funny.IsOpen = false;
+                    await Task.Delay(300);
+                    Shot("u3-toolbar.png");
+                    // the button up close, as the angel and as the demon (what hovering shows)
+                    void ButtonShot(string name)
+                    {
+                        var button = (FrameworkElement)window.FindName("FunnyButton");
+                        var bmp = new RenderTargetBitmap((int)(button.ActualWidth * 4), (int)(button.ActualHeight * 4), 384, 384, PixelFormats.Pbgra32);
+                        var dv = new DrawingVisual();
+                        using (var dc = dv.RenderOpen())
+                        {
+                            dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(0x20, 0x20, 0x20)), null, new Rect(0, 0, button.ActualWidth, button.ActualHeight));
+                            dc.DrawRectangle(new VisualBrush(button), null, new Rect(0, 0, button.ActualWidth, button.ActualHeight));
+                        }
+                        bmp.Render(dv);
+                        var enc = new PngBitmapEncoder(); enc.Frames.Add(BitmapFrame.Create(bmp));
+                        using var file = File.Create(Path.Combine(args[2], name)); enc.Save(file);
+                    }
+                    ButtonShot("u4-angel.png");
+                    ((UIElement)window.FindName("AngelFace")).Opacity = 0;
+                    ((UIElement)window.FindName("DemonFace")).Opacity = 1;
+                    await Task.Delay(100);
+                    ButtonShot("u5-demon.png");
+                    window.Closed += (_, _) => app.Shutdown();
+                    window.Close();
+                    return;
+                }
+                if (args.Length > 3 && args[3] == "fold")
+                {
+                    // ---- cards fold to their name and switch, and stay folded
+                    Shot("f1-open.png");
+                    vm.VrChat.IsFolded = true;
+                    vm.Twitch.IsFolded = true;
+                    await Task.Delay(400);
+                    Shot("f2-folded.png");
+                    var folded = StateStore.Load().FoldedCards;
+                    Console.WriteLine($"saved folded cards: {string.Join(", ", folded)}");
+                    var card = (FrameworkElement)window.FindName("VrChatCard");
+                    Console.WriteLine($"VRChat card height folded {card.ActualHeight:0}");
+                    vm.VrChat.IsFolded = false;
+                    await Task.Delay(300);
+                    Console.WriteLine($"VRChat card height open {card.ActualHeight:0}, saved now: {string.Join(", ", StateStore.Load().FoldedCards)}");
                     window.Closed += (_, _) => app.Shutdown();
                     window.Close();
                     return;

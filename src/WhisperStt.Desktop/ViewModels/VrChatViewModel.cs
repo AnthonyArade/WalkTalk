@@ -27,6 +27,18 @@ public sealed class VrChatViewModel : ObservableObject, IDisposable
 
     public string Detail => $"Chatbox · {VrChatChatbox.Endpoint}";
 
+    // Folded: the card shows only its name and switch.
+    public bool IsFolded
+    {
+        get => _isFolded;
+        set
+        {
+            if (SetProperty(ref _isFolded, value))
+                _changed();
+        }
+    }
+    private bool _isFolded;
+
     public bool IsOn
     {
         get => _isOn;

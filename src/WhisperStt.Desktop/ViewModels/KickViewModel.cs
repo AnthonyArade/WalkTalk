@@ -69,8 +69,120 @@ public sealed class KickViewModel : ObservableObject, IStreamWatcher
             OnPropertyChanged(nameof(ChannelHint));
             OnPropertyChanged(nameof(WatchesStream));
             CommandManager.InvalidateRequerySuggested();
+            UpdateRedemptions();
         }
     }
+
+    // -- reward redemptions, for the Funny mode. Kick only pushes them to a public web server, so WalkTalk asks for
+    // them every few seconds while asked for and connected. Those already there when it starts are ignored.
+
+    public event Action<string, string>? Redeemed; // reward title, viewer
+    private CancellationTokenSource? _polling;
+    private bool _watchRedemptions;
+    private string _redemptionStatus = "";
+
+    public bool WatchRedemptions
+    {
+        get => _watchRedemptions;
+        set
+        {
+            if (_watchRedemptions == value)
+                return;
+            _watchRedemptions = value;
+            UpdateRedemptions();
+        }
+    }
+
+    public string RedemptionStatus
+    {
+        get => _redemptionStatus;
+        private set => SetProperty(ref _redemptionStatus, value);
+    }
+
+    // Settable so tests don't wait 5 seconds between checks.
+    public static TimeSpan RedemptionCheckInterval { get; set; } = TimeSpan.FromSeconds(5);
+
+    private void UpdateRedemptions()
+    {
+        var wanted = _watchRedemptions && State == TwitchState.Connected;
+        if (wanted && _polling is null)
+        {
+            _polling = new CancellationTokenSource();
+            RedemptionStatus = "Connecting to Kick…";
+            _ = PollRedemptionsAsync(_polling.Token);
+        }
+        else if (!wanted && _polling is not null)
+        {
+            _polling.Cancel();
+            _polling = null;
+        }
+        if (!wanted)
+            RedemptionStatus = State == TwitchState.Connected ? "" : "Connect Kick first (in the sidebar).";
+    }
+
+    private async Task PollRedemptionsAsync(CancellationToken ct)
+    {
+        var seen = new HashSet<string>();
+        var first = true;
+        while (!ct.IsCancellationRequested)
+        {
+            var wait = RedemptionCheckInterval;
+            try
+            {
+                var found = await WithSessionAsync(async s =>
+                {
+                    // Rewards that skip the queue are accepted at once, so both lists are looked at.
+                    var list = await KickApi.RedemptionsAsync(s, "pending", ct);
+                    list.AddRange(await KickApi.RedemptionsAsync(s, "accepted", ct));
+                    return list;
+                });
+                foreach (var redemption in found.Where(r => seen.Add(r.Id)).OrderBy(r => r.RedeemedAt))
+                {
+                    if (first)
+                        continue;
+                    var viewer = await WithSessionAsync(s => KickApi.UserNameAsync(s, redemption.ViewerId, ct));
+                    if (!ct.IsCancellationRequested)
+                        _post(() => Redeemed?.Invoke(redemption.Reward, viewer));
+                }
+                first = false;
+                _post(() => { if (!ct.IsCancellationRequested) RedemptionStatus = "Listening for redemptions"; });
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (KickException ex)
+            {
+                _post(() => { if (!ct.IsCancellationRequested) RedemptionStatus = ex.Message; });
+                wait = TimeSpan.FromMinutes(1);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or UnauthorizedAccessException)
+            {
+                _post(() => { if (!ct.IsCancellationRequested) RedemptionStatus = "Lost Kick for a moment, trying again…"; });
+                wait = TimeSpan.FromSeconds(15);
+            }
+            try
+            {
+                await Task.Delay(wait, ct);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+        }
+    }
+
+    // Folded: the card shows only its name and switch.
+    public bool IsFolded
+    {
+        get => _isFolded;
+        set
+        {
+            if (SetProperty(ref _isFolded, value))
+                _changed();
+        }
+    }
+    private bool _isFolded;
 
     public bool IsOn
     {
@@ -356,5 +468,10 @@ public sealed class KickViewModel : ObservableObject, IStreamWatcher
         StatusText = text;
     }
 
-    public void Shutdown() => _connecting?.Cancel();
+    public void Shutdown()
+    {
+        _connecting?.Cancel();
+        _polling?.Cancel();
+        _polling = null;
+    }
 }

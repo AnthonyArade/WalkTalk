@@ -57,6 +57,11 @@ public sealed class TranscriptLine : ObservableObject
     {
         VoiceCommand.Clear => "Voice command: clear the fields",
         VoiceCommand.Send => "Voice command: send (Enter)",
+        VoiceCommand.TwitchOn => "Voice command: Twitch chat on",
+        VoiceCommand.TwitchOff => "Voice command: Twitch chat off",
+        VoiceCommand.KickOn => "Voice command: Kick chat on",
+        VoiceCommand.KickOff => "Voice command: Kick chat off",
+        VoiceCommand.StopListening => "Voice command: stop listening",
         _ => ""
     };
 

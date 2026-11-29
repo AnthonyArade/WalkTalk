@@ -48,6 +48,19 @@ public sealed class AppState
     public int ObsPort { get; set; } = WhisperStt.Core.Obs.OverlayServer.DefaultPort;
     public bool ObsOn { get; set; }
     public WhisperStt.Core.Obs.OverlayStyle? Obs { get; set; }
+    // The Funny mode: each effect is on by its switch, or for FunnyRewardMinutes when a viewer redeems its reward
+    // (FunnyRewardTitle is UwU's, from when it was the only effect).
+    public bool FunnyUwu { get; set; }
+    public bool FunnyPirate { get; set; }
+    public string FunnyPirateReward { get; set; } = "Pirate mode";
+    public bool FunnyDrunk { get; set; }
+    public string FunnyDrunkReward { get; set; } = "Drunk mode";
+    public bool FunnyTwitchRedeem { get; set; }
+    public bool FunnyKickRedeem { get; set; }
+    public string FunnyRewardTitle { get; set; } = "UwU mode";
+    public double FunnyRewardMinutes { get; set; } = 2;
+    // The built-in cards folded to their name and switch ("VRChat", "Twitch", "Kick").
+    public List<string> FoldedCards { get; set; } = [];
     public List<TargetState> Targets { get; set; } = [];
 }
 
@@ -56,6 +69,7 @@ public sealed class TargetState
     public string Name { get; set; } = "";
     public bool IsOn { get; set; } = true;
     public bool PressEnter { get; set; }
+    public bool Folded { get; set; }
     public TargetInfo Target { get; set; } = new();
 }
 

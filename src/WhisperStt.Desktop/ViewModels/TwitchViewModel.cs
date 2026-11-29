@@ -69,8 +69,72 @@ public sealed class TwitchViewModel : ObservableObject, IStreamWatcher
             OnPropertyChanged(nameof(ChannelHint));
             OnPropertyChanged(nameof(WatchesStream));
             CommandManager.InvalidateRequerySuggested();
+            UpdateRedemptions();
         }
     }
+
+    // -- channel point redemptions, for the Funny mode: heard live while asked for and connected
+
+    public event Action<string, string>? Redeemed; // reward title, viewer
+    private TwitchRedemptions? _redemptions;
+    private bool _watchRedemptions;
+    private string _redemptionStatus = "";
+
+    public bool WatchRedemptions
+    {
+        get => _watchRedemptions;
+        set
+        {
+            if (_watchRedemptions == value)
+                return;
+            _watchRedemptions = value;
+            UpdateRedemptions();
+        }
+    }
+
+    public string RedemptionStatus
+    {
+        get => _redemptionStatus;
+        private set => SetProperty(ref _redemptionStatus, value);
+    }
+
+    private void UpdateRedemptions()
+    {
+        var wanted = _watchRedemptions && State == TwitchState.Connected;
+        if (wanted && _redemptions is null)
+        {
+            const string clientId = TwitchApi.BuiltInClientId;
+            RedemptionStatus = "Connecting to Twitch…";
+            _redemptions = new TwitchRedemptions(clientId,
+                async () =>
+                {
+                    var session = _session ?? throw new TwitchException("Not connected to Twitch.");
+                    return session.ExpiresAt < DateTime.UtcNow.AddMinutes(1) ? await RenewAsync(clientId, session) : session;
+                },
+                () => RenewAsync(clientId, _session ?? throw new TwitchException("Not connected to Twitch.")),
+                (reward, viewer) => _post(() => Redeemed?.Invoke(reward, viewer)),
+                status => _post(() => RedemptionStatus = status));
+        }
+        else if (!wanted && _redemptions is not null)
+        {
+            _ = _redemptions.DisposeAsync();
+            _redemptions = null;
+        }
+        if (!wanted)
+            RedemptionStatus = State == TwitchState.Connected ? "" : "Connect Twitch first (in the sidebar).";
+    }
+
+    // Folded: the card shows only its name and switch.
+    public bool IsFolded
+    {
+        get => _isFolded;
+        set
+        {
+            if (SetProperty(ref _isFolded, value))
+                _changed();
+        }
+    }
+    private bool _isFolded;
 
     public bool IsOn
     {
@@ -379,5 +443,10 @@ public sealed class TwitchViewModel : ObservableObject, IStreamWatcher
         StatusText = text;
     }
 
-    public void Shutdown() => _connecting?.Cancel();
+    public void Shutdown()
+    {
+        _connecting?.Cancel();
+        _ = _redemptions?.DisposeAsync();
+        _redemptions = null;
+    }
 }

@@ -3,7 +3,6 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Reflection;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
@@ -25,7 +24,8 @@ public sealed class KickException(string message, bool signInLost = false) : Exc
 // secret are built into WalkTalk (from kick-app.props, which isn't in the public repository).
 public static class KickApi
 {
-    public const string Scopes = "user:read channel:read chat:write";
+    // channel:rewards:read: see reward redemptions on the user's channel (for the Funny mode).
+    public const string Scopes = "user:read channel:read chat:write channel:rewards:read";
     public const int MaxMessageLength = 500;
 
     // Where Kick sends the browser back after the approval. It must be registered exactly so in the Kick app.
@@ -53,68 +53,15 @@ public static class KickApi
     {
         if (!IsAvailable)
             throw new KickException("This build of WalkTalk has no Kick app set up.");
-        var verifier = Base64Url(RandomNumberGenerator.GetBytes(32));
-        var challenge = Base64Url(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
-        var state = Base64Url(RandomNumberGenerator.GetBytes(16));
+        var pkce = OAuthLoopback.NewPkce();
         var url = $"{AuthBase}/oauth/authorize?response_type=code&client_id={Uri.EscapeDataString(ClientId)}" +
                   $"&redirect_uri={Uri.EscapeDataString(RedirectUri)}&scope={Uri.EscapeDataString(Scopes)}" +
-                  $"&code_challenge={challenge}&code_challenge_method=S256&state={state}";
-
-        using var listener = new HttpListener();
-        listener.Prefixes.Add($"http://localhost:{RedirectPort}/kick/");
-        try
-        {
-            listener.Start();
-        }
-        catch (HttpListenerException ex)
-        {
-            throw new KickException($"Couldn't wait for Kick's answer on port {RedirectPort} ({ex.Message.TrimEnd('.')}). Close the app using it and try again.");
-        }
-        using var stop = ct.Register(listener.Stop);
-        openBrowser(url);
-
-        string code;
-        while (true)
-        {
-            HttpListenerContext context;
-            try
-            {
-                context = await listener.GetContextAsync().ConfigureAwait(false);
-            }
-            catch (Exception) when (ct.IsCancellationRequested)
-            {
-                throw new OperationCanceledException(ct);
-            }
-            var query = context.Request.QueryString;
-            if (context.Request.Url?.AbsolutePath != RedirectPath)
-            {
-                Answer(context, 404, "Not found.");
-                continue;
-            }
-            if (query["state"] != state)
-            {
-                Answer(context, 400, "This sign-in isn't the one WalkTalk started. Go back to WalkTalk and press Connect again.");
-                continue; // keep waiting for the real one
-            }
-            if (query["error"] is { Length: > 0 } error)
-            {
-                Answer(context, 200, "WalkTalk wasn't allowed. You can close this tab.");
-                throw new KickException(error == "access_denied"
-                    ? "The sign-in was cancelled on Kick."
-                    : $"Kick didn't complete the sign-in: {query["error_description"] ?? error}");
-            }
-            if (query["code"] is not { Length: > 0 } got)
-            {
-                Answer(context, 400, "Kick sent no approval. Go back to WalkTalk and press Connect again.");
-                continue;
-            }
-            Answer(context, 200, "WalkTalk is connected to Kick. You can close this tab and go back to WalkTalk.");
-            code = got;
-            break;
-        }
+                  $"&code_challenge={pkce.Challenge}&code_challenge_method=S256&state={pkce.State}";
+        var code = await OAuthLoopback.WaitForCodeAsync($"http://localhost:{RedirectPort}/kick/", RedirectPath, pkce.State, url,
+            openBrowser, "Kick", message => new KickException(message), ct).ConfigureAwait(false);
 
         using var response = await PostFormAsync($"{AuthBase}/oauth/token", ct, ("grant_type", "authorization_code"), ("code", code),
-            ("client_id", ClientId), ("client_secret", ClientSecret), ("redirect_uri", RedirectUri), ("code_verifier", verifier)).ConfigureAwait(false);
+            ("client_id", ClientId), ("client_secret", ClientSecret), ("redirect_uri", RedirectUri), ("code_verifier", pkce.Verifier)).ConfigureAwait(false);
         var json = await ReadAsync(response, ct).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
             throw new KickException($"Kick didn't complete the sign-in: {Message(json)}");
@@ -164,6 +111,50 @@ public static class KickApi
         if (json.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object &&
             data.TryGetProperty("is_sent", out var sent) && sent.ValueKind == JsonValueKind.False)
             throw new KickException("Kick didn't post it (slow mode, followers-only chat, or a filtered word).");
+    }
+
+    public sealed record Redemption(string Id, string Reward, long ViewerId, DateTime RedeemedAt);
+
+    // The reward redemptions on the user's own channel with this status ("pending" or "accepted"). Kick only pushes
+    // redemptions to a public web server, which WalkTalk doesn't have, so they are asked for every few seconds.
+    public static async Task<List<Redemption>> RedemptionsAsync(KickSession session, string status, CancellationToken ct = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"{ApiBase}/channels/rewards/redemptions?status={status}");
+        using var response = await SendAsync(request, session, ct).ConfigureAwait(false);
+        var json = await ReadAsync(response, ct).ConfigureAwait(false);
+        if (response.StatusCode == HttpStatusCode.Forbidden)
+            throw new KickException("Kick won't share reward redemptions yet: tick channel:rewards:read on WalkTalk's Kick app, then disconnect and connect Kick again.");
+        Check(response, json);
+        var list = new List<Redemption>();
+        if (!json.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
+            return list;
+        foreach (var group in data.EnumerateArray())
+        {
+            var title = group.TryGetProperty("reward", out var reward) && reward.TryGetProperty("title", out var t) ? t.GetString() ?? "" : "";
+            if (!group.TryGetProperty("redemptions", out var redemptions) || redemptions.ValueKind != JsonValueKind.Array)
+                continue;
+            foreach (var r in redemptions.EnumerateArray())
+            {
+                var id = r.TryGetProperty("id", out var i) ? i.GetString() ?? "" : "";
+                var viewer = r.TryGetProperty("redeemer", out var who) && who.TryGetProperty("user_id", out var u) && u.TryGetInt64(out var userId) ? userId : 0;
+                var at = r.TryGetProperty("redeemed_at", out var when) && when.TryGetDateTime(out var time) ? time.ToUniversalTime() : DateTime.UtcNow;
+                if (id.Length > 0)
+                    list.Add(new Redemption(id, title, viewer, at));
+            }
+        }
+        return list;
+    }
+
+    // A Kick user's name, from their ID ("" when Kick doesn't say).
+    public static async Task<string> UserNameAsync(KickSession session, long userId, CancellationToken ct = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"{ApiBase}/users?id={userId}");
+        using var response = await SendAsync(request, session, ct).ConfigureAwait(false);
+        var json = await ReadAsync(response, ct).ConfigureAwait(false);
+        return response.IsSuccessStatusCode && json.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array &&
+               data.GetArrayLength() > 0 && data[0].TryGetProperty("name", out var name)
+            ? name.GetString() ?? ""
+            : "";
     }
 
     // Tells Kick to forget the sign-in. Best effort: the local copy is deleted either way.
@@ -279,22 +270,4 @@ public static class KickApi
         };
     }
 
-    private static void Answer(HttpListenerContext context, int status, string text)
-    {
-        try
-        {
-            var page = Encoding.UTF8.GetBytes(
-                $"<!doctype html><meta charset=\"utf-8\"><title>WalkTalk</title><body style=\"font-family:Segoe UI,sans-serif;background:#1f1f1f;color:#eee;display:grid;place-items:center;height:90vh\"><p style=\"font-size:18px\">{WebUtility.HtmlEncode(text)}</p></body>");
-            context.Response.StatusCode = status;
-            context.Response.ContentType = "text/html; charset=utf-8";
-            context.Response.ContentLength64 = page.Length;
-            context.Response.OutputStream.Write(page);
-            context.Response.Close();
-        }
-        catch (Exception ex) when (ex is HttpListenerException or IOException or ObjectDisposedException)
-        {
-        }
-    }
-
-    private static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 }

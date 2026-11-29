@@ -59,7 +59,7 @@ public sealed class MainViewModel : ObservableObject
         foreach (var hint in HintCorrector.ParseHints(state.WordHints))
             WordHintList.Add(hint);
         foreach (var target in state.Targets)
-            Targets.Add(CreateTarget(target.Target, target.Name, target.IsOn, target.PressEnter, element: null));
+            Targets.Add(CreateTarget(target.Target, target.Name, target.IsOn, target.PressEnter, element: null, target.Folded));
         VoiceTraining = new VoiceTrainingViewModel(state, new VoiceTrainingHost(
             GetMicrophone: () => MicrophoneNumber,
             GetModel: () => SelectedModel,
@@ -71,6 +71,22 @@ public sealed class MainViewModel : ObservableObject
         VrChat = new VrChatViewModel(state.VrChat, SaveState);
         Twitch = new TwitchViewModel(state, SaveState, Post);
         Kick = new KickViewModel(state, SaveState, Post);
+        Funny = new FunnyViewModel(state, SaveState);
+        // A viewer redeeming the Funny reward on Twitch or Kick; each platform listens only while the Funny dialog allows it.
+        Twitch.Redeemed += (reward, viewer) => Funny.Redeemed(TwitchViewModel.Name, reward, viewer);
+        Kick.Redeemed += (reward, viewer) => Funny.Redeemed(KickViewModel.Name, reward, viewer);
+        Twitch.WatchRedemptions = Funny.TwitchRedeem;
+        Kick.WatchRedemptions = Funny.KickRedeem;
+        Funny.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(FunnyViewModel.TwitchRedeem))
+                Twitch.WatchRedemptions = Funny.TwitchRedeem;
+            else if (e.PropertyName == nameof(FunnyViewModel.KickRedeem))
+                Kick.WatchRedemptions = Funny.KickRedeem;
+        };
+        VrChat.IsFolded = state.FoldedCards.Contains(VrChatViewModel.Name);
+        Twitch.IsFolded = state.FoldedCards.Contains(TwitchViewModel.Name);
+        Kick.IsFolded = state.FoldedCards.Contains(KickViewModel.Name);
         Obs = new ObsViewModel(state, SaveState);
         Twitch.ObsOn = Kick.ObsOn = Obs.AnyOn;
         Obs.PropertyChanged += (_, e) =>
@@ -121,6 +137,7 @@ public sealed class MainViewModel : ObservableObject
             IsHintsOpen = false;
             Replacements.IsOpen = false;
             ReadAloud.IsOpen = false;
+            Funny.IsOpen = false;
             Obs.IsOpen = false;
             if (VoiceTraining.IsOpen)
                 VoiceTraining.Close();
@@ -165,6 +182,7 @@ public sealed class MainViewModel : ObservableObject
     public VrChatViewModel VrChat { get; }
     public TwitchViewModel Twitch { get; }
     public KickViewModel Kick { get; }
+    public FunnyViewModel Funny { get; }
 
     private IEnumerable<IStreamWatcher> StreamWatchers => [Twitch, Kick];
     public ObsViewModel Obs { get; }
@@ -529,7 +547,16 @@ public sealed class MainViewModel : ObservableObject
         // A command is recognised from what was actually said; anything else gets the user's replacements
         // ("by the way" written as "btw") before it is shown, written to the fields or read aloud.
         var command = VoiceCommands.Match(segment.Text);
-        var text = command is null ? WordReplacements.Apply(segment.Text, Replacements.Items) : segment.Text;
+        // Commands for WalkTalk itself (Twitch on, Kick off, Stop listening...) go nowhere: they are carried out here.
+        if (command is { } appCommand && VoiceCommands.IsAppCommand(appCommand))
+        {
+            Transcript.Add(new TranscriptLine(_sessionStart + segment.Start, segment.Text, [], appCommand,
+                heard: segment.Text, clip: null, language: _reviewLanguage ?? "", review: _reviewActions));
+            RunAppCommand(appCommand);
+            return;
+        }
+        // ... and then the Funny mode (uwu speak while it is on).
+        var text = command is null ? Funny.Transform(WordReplacements.Apply(segment.Text, Replacements.Items)) : segment.Text;
         var targets = Targets.Where(t => t.IsOn).ToList();
         var deliveries = targets.Select(t => new DeliveryViewModel(t.Name)).ToList();
         var vrChat = VrChat.IsOn ? new DeliveryViewModel(VrChatViewModel.Name) : null;
@@ -559,6 +586,40 @@ public sealed class MainViewModel : ObservableObject
         }
         else if (command == VoiceCommand.Clear)
             Obs.Clear();
+    }
+
+    // Carries out a command for WalkTalk itself, and says what it did in the status bar.
+    private void RunAppCommand(VoiceCommand command)
+    {
+        void Chat(string name, bool connected, bool on, Action<bool> set)
+        {
+            if (!connected)
+            {
+                StatusText = $"Heard \"{name} {(on ? "on" : "off")}\", but {name} isn't connected. Connect it in the sidebar first.";
+                return;
+            }
+            set(on);
+            StatusText = $"{name} chat {(on ? "on" : "off")} (voice command).";
+        }
+
+        switch (command)
+        {
+            case VoiceCommand.TwitchOn or VoiceCommand.TwitchOff:
+                Chat(TwitchViewModel.Name, Twitch.State == TwitchState.Connected, command == VoiceCommand.TwitchOn, on => Twitch.IsOn = on);
+                break;
+            case VoiceCommand.KickOn or VoiceCommand.KickOff:
+                Chat(KickViewModel.Name, Kick.State == TwitchState.Connected, command == VoiceCommand.KickOn, on => Kick.IsOn = on);
+                break;
+            case VoiceCommand.StopListening:
+                _ = StopListeningAsync();
+                break;
+        }
+    }
+
+    private async Task StopListeningAsync()
+    {
+        await StopAsync();
+        StatusText = "Listening stopped (voice command).";
     }
 
     // -- reviewing a sentence: the user corrects what was written, and the voice model learns from it
@@ -771,9 +832,9 @@ public sealed class MainViewModel : ObservableObject
         return candidate;
     }
 
-    private TargetViewModel CreateTarget(TargetInfo info, string name, bool isOn, bool pressEnter, AutomationElement? element) =>
+    private TargetViewModel CreateTarget(TargetInfo info, string name, bool isOn, bool pressEnter, AutomationElement? element, bool folded = false) =>
         new(info, name, isOn, pressEnter, element, SaveState, RemoveTarget,
-            target => _deliveries.Writer.TryWrite(new Delivery(target, null, TestText, null)));
+            target => _deliveries.Writer.TryWrite(new Delivery(target, null, TestText, null))) { IsFolded = folded };
 
     // Deleting is immediate; a short-lived Undo replaces a confirmation dialog.
     private void RemoveTarget(TargetViewModel target)
@@ -823,15 +884,18 @@ public sealed class MainViewModel : ObservableObject
                 TranscriptionLanguage = SelectedLanguage.Code,
                 WordHints = WordHints,
                 Theme = ThemeManager.Current.ToString(),
-                Targets = Targets.Select(t => new TargetState { Name = t.Name, IsOn = t.IsOn, PressEnter = t.PressEnter, Target = t.Info }).ToList()
+                Targets = Targets.Select(t => new TargetState { Name = t.Name, IsOn = t.IsOn, PressEnter = t.PressEnter, Folded = t.IsFolded, Target = t.Info }).ToList()
             };
             // These are null only while the constructor is still running; keep what was loaded then.
-            if (VoiceTraining is null || ReadAloud is null || Replacements is null || VrChat is null || Twitch is null || Kick is null || Obs is null)
+            if (VoiceTraining is null || ReadAloud is null || Replacements is null || VrChat is null || Twitch is null || Kick is null || Funny is null || Obs is null)
                 return;
             state.Replacements = Replacements.Items.ToList();
             state.VrChat = VrChat.IsOn;
+            state.FoldedCards = new (string Name, bool Folded)[] { (VrChatViewModel.Name, VrChat.IsFolded), (TwitchViewModel.Name, Twitch.IsFolded), (KickViewModel.Name, Kick.IsFolded) }
+                .Where(c => c.Folded).Select(c => c.Name).ToList();
             Twitch.WriteTo(state);
             Kick.WriteTo(state);
+            Funny.WriteTo(state);
             Obs.WriteTo(state);
             VoiceTraining.WriteTo(state);
             ReadAloud.WriteTo(state);
