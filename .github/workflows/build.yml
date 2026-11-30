@@ -10,7 +10,8 @@
 #   variable SIGNPATH_INSTALLER_CONFIGURATION    slug of the artifact configuration made from signing/installer.xml
 # Step-by-step setup: signing/README.md. Until then the build runs unsigned, so it can be checked on every push.
 #
-# Pushing a tag such as v1.0.1 builds, signs and attaches the installer to that GitHub release.
+# Pushing a tag such as v1.0.1 builds, signs and attaches the installer to that GitHub release, but only when the
+# secrets KICK_CLIENT_ID and KICK_CLIENT_SECRET are set (see "Set up the Kick app" below).
 
 name: Build
 
@@ -41,6 +42,23 @@ jobs:
         run: |
           $version = ([xml](Get-Content Directory.Build.props)).Project.PropertyGroup.Version
           "VERSION=$version" >> $env:GITHUB_ENV
+
+      # WalkTalk's Kick app isn't in the repository (kick-app.props is git-ignored). With the repository secrets
+      # KICK_CLIENT_ID and KICK_CLIENT_SECRET set, it is written here so this build has Kick; without them the
+      # build still runs as a check, but its installer isn't attached to a release (it would have no Kick).
+      - name: Set up the Kick app
+        env:
+          KICK_CLIENT_ID: ${{ secrets.KICK_CLIENT_ID }}
+          KICK_CLIENT_SECRET: ${{ secrets.KICK_CLIENT_SECRET }}
+        run: |
+          if ($env:KICK_CLIENT_ID -and $env:KICK_CLIENT_SECRET) {
+            $props = "<Project><PropertyGroup><KickClientId>$($env:KICK_CLIENT_ID)</KickClientId><KickClientSecret>$($env:KICK_CLIENT_SECRET)</KickClientSecret></PropertyGroup></Project>"
+            Set-Content -Path kick-app.props -Value $props -Encoding utf8
+            "KICK=true" >> $env:GITHUB_ENV
+          } else {
+            Write-Host "::warning::No KICK_CLIENT_ID / KICK_CLIENT_SECRET secrets: this build has no Kick app, so its installer won't be attached to a release."
+            "KICK=false" >> $env:GITHUB_ENV
+          }
 
       - name: Publish the app
         run: .\build-installer.ps1 -Step Publish
@@ -102,8 +120,10 @@ jobs:
           name: WalkTalk-Setup
           path: publish/WalkTalk-Setup-*.exe
 
+      # Only a build with Kick replaces the release's installer: one without would overwrite a good installer
+      # uploaded by hand with one where Kick says it isn't set up.
       - name: Attach the installer to the release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') && env.KICK == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
