@@ -38,6 +38,8 @@ public static class Program
         StateStore.FilePath = Path.Combine(sandbox, "desktop-state.json");
         TwitchTokenStore.FilePath = Path.Combine(sandbox, "twitch-sign-in.bin");
         KickTokenStore.FilePath = Path.Combine(sandbox, "kick-sign-in.bin");
+        ErrorLog.FilePath = Path.Combine(sandbox, "walktalk.log");
+        File.Delete(ErrorLog.FilePath);
         KickApi.AuthBase = "http://127.0.0.1:9/kick";
         KickApi.ApiBase = "http://127.0.0.1:9/kick/public/v1";
         VoiceDataset.Root = Path.Combine(sandbox, "voice");
@@ -356,6 +358,31 @@ public static class Program
                     Console.WriteLine($"font file served: {served.StatusCode} {served.Content.Headers.ContentType} {served.Content.Headers.ContentLength} bytes");
                     host.Close();
                     obsVm.IsOpen = false;
+                    window.Closed += (_, _) => app.Shutdown();
+                    window.Close();
+                    return;
+                }
+                if (args.Length > 3 && args[3] == "startfail")
+                {
+                    // ---- listening that can't start says why, in plain sight, and logs the details
+                    var field = (string name) => typeof(MainViewModel).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!;
+                    var savedMic = vm.SelectedMicrophone;
+                    field("_selectedMicrophone").SetValue(vm, null);
+                    vm.ToggleListeningCommand.Execute(null);
+                    await Task.Delay(500);
+                    Console.WriteLine($"no microphone chosen -> shown {vm.HasStartProblem}: \"{vm.StartProblem}\" | listening {vm.IsListening}, button \"{vm.StartButtonText}\"");
+                    field("_selectedMicrophone").SetValue(vm, savedMic);
+                    field("_selectedModel").SetValue(vm, "no-such-model");
+                    vm.ToggleListeningCommand.Execute(null);
+                    for (int i = 0; i < 50 && vm.IsLoading; i++) await Task.Delay(100);
+                    await Task.Delay(300);
+                    Console.WriteLine($"model can't load -> shown {vm.HasStartProblem}: \"{vm.StartProblem}\" | button \"{vm.StartButtonText}\", can click again {vm.ToggleListeningCommand.CanExecute(null)}");
+                    Shot("e1-start-problem.png");
+                    var log = File.Exists(ErrorLog.FilePath) ? File.ReadAllText(ErrorLog.FilePath) : "(no log)";
+                    Console.WriteLine($"log has {log.Split("Couldn't start listening").Length - 1} entries; first lines:");
+                    foreach (var l in log.Split('\n').Where(l => l.Trim().Length > 0).Take(4)) Console.WriteLine($"   {l.Trim()}");
+                    vm.DismissStartProblemCommand.Execute(null);
+                    Console.WriteLine($"after close -> shown {vm.HasStartProblem}");
                     window.Closed += (_, _) => app.Shutdown();
                     window.Close();
                     return;

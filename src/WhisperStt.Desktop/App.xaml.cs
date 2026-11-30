@@ -24,6 +24,10 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        // Anything unexpected goes to the error log, so a user can send it (see ErrorLog).
+        DispatcherUnhandledException += (_, args) => ErrorLog.Write("Unexpected error", args.Exception);
+        AppDomain.CurrentDomain.UnhandledException += (_, args) => ErrorLog.Write("Unexpected error (background)", args.ExceptionObject as Exception);
+        System.Threading.Tasks.TaskScheduler.UnobservedTaskException += (_, args) => ErrorLog.Write("Unexpected error (task)", args.Exception);
         ThemeManager.Apply(ThemeManager.Parse(StateStore.Load().Theme));
     }
 }

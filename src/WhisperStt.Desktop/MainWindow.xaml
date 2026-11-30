@@ -1107,6 +1107,24 @@
                         </DockPanel>
                     </Border>
 
+                    <!-- Why listening couldn't start: in plain sight, not only in the status line -->
+                    <Border DockPanel.Dock="Top" CornerRadius="10" Padding="14,10" Margin="0,0,0,12"
+                            Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource DangerBrush}" BorderThickness="1"
+                            Visibility="{Binding HasStartProblem, Converter={StaticResource Visibility}}">
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Style="{StaticResource DeleteButton}" Command="{Binding DismissStartProblemCommand}"
+                                    AutomationProperties.Name="Close" ToolTip="Close" VerticalAlignment="Top" Margin="6,-4,-6,0">
+                                <TextBlock Text="&#xE711;" FontFamily="{StaticResource IconFont}" FontSize="11" />
+                            </Button>
+                            <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Content="Copy details" VerticalAlignment="Center"
+                                    Command="{Binding CopyStartProblemCommand}" AutomationProperties.Name="Copy the error details"
+                                    ToolTip="Copies the full error and where the log file is, to send to whoever helps you" />
+                            <TextBlock Text="&#xE783;" FontFamily="{StaticResource IconFont}" FontSize="16" VerticalAlignment="Center" Margin="0,0,10,0"
+                                       Foreground="{DynamicResource DangerHoverBrush}" />
+                            <TextBlock Text="{Binding StartProblem}" TextWrapping="Wrap" FontSize="13" VerticalAlignment="Center" />
+                        </DockPanel>
+                    </Border>
+
                     <!-- Status line at the foot of the content -->
                     <TextBlock DockPanel.Dock="Bottom" Text="{Binding StatusText}" Margin="0,8,0,0"
                                FontFamily="{StaticResource SmallFont}" FontSize="12" Foreground="{DynamicResource MutedBrush}"

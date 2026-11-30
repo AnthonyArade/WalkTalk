@@ -116,7 +116,10 @@ public sealed class MainViewModel : ObservableObject
 
         AddTargetCommand = new AsyncRelayCommand(PickTargetAsync);
         CancelPickCommand = new RelayCommand(() => _pickCancellation?.Cancel(), () => IsPicking);
-        ToggleListeningCommand = new AsyncRelayCommand(ToggleListeningAsync, () => Microphones.Count > 0);
+        // Always clickable: with no microphone it says so above the transcript instead of silently doing nothing.
+        ToggleListeningCommand = new AsyncRelayCommand(ToggleListeningAsync);
+        DismissStartProblemCommand = new RelayCommand(() => StartProblem = "");
+        CopyStartProblemCommand = new RelayCommand(() => ClipboardHelper.TrySetText($"{_startProblemDetails}{Environment.NewLine}{Environment.NewLine}Log file: {ErrorLog.FilePath}"));
         ClearTranscriptCommand = new RelayCommand(Transcript.Clear, () => Transcript.Count > 0);
         CopyTranscriptCommand = new RelayCommand(
             () => ClipboardHelper.TrySetText(string.Join(Environment.NewLine, Transcript.Where(l => !l.IsCommand).Select(l => l.Text))),
@@ -328,6 +331,29 @@ public sealed class MainViewModel : ObservableObject
         private set => SetProperty(ref _statusText, value);
     }
 
+    // Why listening couldn't start, shown in red above the transcript until closed or listening starts. The full
+    // details (for "Copy details") are also in the error log.
+    public string StartProblem
+    {
+        get => _startProblem;
+        private set
+        {
+            if (SetProperty(ref _startProblem, value))
+                OnPropertyChanged(nameof(HasStartProblem));
+        }
+    }
+    private string _startProblem = "", _startProblemDetails = "";
+    public bool HasStartProblem => StartProblem.Length > 0;
+    public ICommand DismissStartProblemCommand { get; }
+    public ICommand CopyStartProblemCommand { get; }
+
+    private void ReportStartProblem(string message, string details)
+    {
+        StatusText = message;
+        StartProblem = message;
+        _startProblemDetails = details;
+    }
+
     public bool CanChangeSettings => !IsListening && !IsLoading;
 
     public string StartButtonText => IsLoading ? "Loading…" : IsListening ? "Stop" : "Start listening";
@@ -361,10 +387,17 @@ public sealed class MainViewModel : ObservableObject
             return;
         }
 
+        if (Microphones.Count == 0)
+        {
+            ReportStartProblem("No microphone found. Connect one (and allow WalkTalk to use it in Windows' privacy settings), then restart WalkTalk.",
+                ErrorLog.Write("Couldn't start listening: no microphone found"));
+            return;
+        }
         var deviceNumber = MicrophoneNumber;
         if (deviceNumber < 0)
         {
-            StatusText = "Choose a microphone first.";
+            ReportStartProblem("Choose a microphone first, in the Microphone list at the top.",
+                ErrorLog.Write($"Couldn't start listening: no microphone chosen (microphones found: {Microphones.Count}, saved: {SelectedMicrophone ?? "none"})"));
             return;
         }
 
@@ -394,13 +427,22 @@ public sealed class MainViewModel : ObservableObject
             transcriber.SpeakingChanged += speaking => Post(() => IsSpeaking = speaking);
             transcriber.BusyChanged += busy => Post(() => IsBusy = busy);
             transcriber.Transcribed += segment => Post(() => OnTranscribed(segment));
-            transcriber.TranscriptionFailed += ex => Post(() => StatusText = $"Could not transcribe a sentence: {ex.Message}");
-            transcriber.MicrophoneFailed += ex => Post(() => OnMicrophoneFailed(ex));
+            transcriber.TranscriptionFailed += ex =>
+            {
+                ErrorLog.Write("Couldn't transcribe a sentence", ex);
+                Post(() => StatusText = $"Could not transcribe a sentence: {ex.Message}");
+            };
+            transcriber.MicrophoneFailed += ex =>
+            {
+                ErrorLog.Write("The microphone stopped working", ex);
+                Post(() => OnMicrophoneFailed(ex));
+            };
 
             _sessionStart = DateTime.Now;
             transcriber.StartMicrophone(deviceNumber);
             _transcriber = transcriber;
             IsListening = true;
+            StartProblem = "";
             _streams.Clear();
             _streamTimer.Start();
             _ = CheckStreamAsync();
@@ -409,7 +451,8 @@ public sealed class MainViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            StatusText = $"Could not start: {ex.Message}";
+            ReportStartProblem($"Couldn't start listening: {ex.Message}",
+                ErrorLog.Write($"Couldn't start listening (model {SelectedModel}, language {SelectedLanguage.Code}, microphone {SelectedMicrophone})", ex));
         }
         finally
         {
