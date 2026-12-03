@@ -397,7 +397,7 @@ public static class Program
                     await Task.Delay(1500);
                     Shot("main.png");
 
-                    vm.NewHint = "Moonhollow, WalkTalk, Deltarune, VRChat, Twitch";
+                    vm.NewHint = "WalkTalk, Deltarune, VRChat, Twitch";
                     vm.AddHintCommand.Execute(null);
                     vm.OpenHintsCommand.Execute(null);
                     await Task.Delay(1200);
