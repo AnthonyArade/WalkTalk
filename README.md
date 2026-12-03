@@ -15,6 +15,9 @@ WalkTalk can also learn your voice: read a set of sentences aloud and it retrain
 - **Kick chat.** The same for Kick: connect your Kick account (approved in your browser) and each sentence is posted in the channel of your choice, with "I'm streaming" to stop listening when your Kick stream ends. The sign-in is stored encrypted for your Windows account only.
 - **Foldable cards.** Fold any card in the sidebar to just its name and switch.
 - **Funny mode.** The angel button next to Language (it turns into a demon when you hover it) holds playful changes to what you say: **Pirate** talk (ahoy, matey, arr), **Drunk** talk (stretched vowels, slurs, hiccups) and **UwU** (ported from the rules of [uwuify](https://github.com/Daniel-Liu-c0deb0t/uwu) by Daniel Liu, MIT License). Switch each on yourself, or let viewers turn one on for a few minutes by redeeming its reward on Twitch (channel points) or Kick. Several can be on at once.
+
+  ![The Funny window with UwU switched on](docs/images/funny-mode.png)
+
 - **Voice commands.** Say "Clean" to empty the fields, or "Send" / "Enter" to press Enter. Say "Twitch on" / "Twitch off" or "Kick on" / "Kick off" (also "Turn on Twitch", "Turn Kick chat off"...) to switch those chats, and "Stop listening" to stop the microphone. These are carried out, never sent anywhere.
 - **Word hints.** Names and terms Whisper should spell exactly (usernames, games, jargon).
 

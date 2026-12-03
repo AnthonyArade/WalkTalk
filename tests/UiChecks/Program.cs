@@ -397,6 +397,13 @@ public static class Program
                     await Task.Delay(1500);
                     Shot("main.png");
 
+                    vm.Funny.Uwu.IsOn = true;
+                    vm.Funny.OpenCommand.Execute(null);
+                    await Task.Delay(1200);
+                    Shot("funny-mode.png");
+                    vm.Funny.IsOpen = false;
+                    vm.Funny.Uwu.IsOn = false;
+
                     vm.NewHint = "WalkTalk, Deltarune, VRChat, Twitch";
                     vm.AddHintCommand.Execute(null);
                     vm.OpenHintsCommand.Execute(null);
