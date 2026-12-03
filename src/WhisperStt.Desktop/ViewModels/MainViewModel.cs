@@ -230,7 +230,7 @@ public sealed class MainViewModel : ObservableObject
         }
     }
 
-    // Names and terms Whisper should expect, so it spells them right (e.g. "Moonhollow, Twitch, GG").
+    // Names and terms Whisper should expect, so it spells them right (e.g. "WalkTalk, Twitch, GG").
     public ObservableCollection<string> WordHintList { get; } = [];
 
     // The list as Whisper receives it; a change takes effect the next time listening starts.

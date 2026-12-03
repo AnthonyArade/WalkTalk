@@ -73,7 +73,7 @@ public static partial class HintCorrector
         return best is { } b ? (b.Hint, b.WordCount) : null;
     }
 
-    // Lowercase letters and digits only, without accents: "Moon-Hollow" and "moonhollow" compare equal.
+    // Lowercase letters and digits only, without accents: "Walk-Talk" and "walktalk" compare equal.
     internal static string Key(string s)
     {
         var builder = new StringBuilder(s.Length);

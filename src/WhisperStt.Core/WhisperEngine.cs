@@ -145,7 +145,7 @@ public sealed partial class WhisperEngine : IAsyncDisposable
 
     // Removes sound captions ("*click*", "[Music]", "(rires)", "♪") and drops text that is only
     // a caption, punctuation, a subtitle credit or Whisper reciting the whole hint list back.
-    // A single hint said on its own ("Moonhollow.") is real speech and is kept. Returns null when nothing is left.
+    // A single hint said on its own ("WalkTalk.") is real speech and is kept. Returns null when nothing is left.
     public static string? CleanText(string raw, IReadOnlyList<string>? hints = null)
     {
         var text = Whitespace().Replace(SoundCaptions().Replace(raw, " "), " ").Trim();
