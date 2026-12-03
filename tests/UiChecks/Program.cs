@@ -401,7 +401,7 @@ public static class Program
                     vm.AddHintCommand.Execute(null);
                     vm.OpenHintsCommand.Execute(null);
                     await Task.Delay(1200);
-                    Shot("word-hints.png");
+                    Shot("word-hints-window.png");
                     vm.CloseHintsCommand.Execute(null);
 
                     var words = vm.Replacements;

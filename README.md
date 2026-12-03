@@ -18,7 +18,7 @@ WalkTalk can also learn your voice: read a set of sentences aloud and it retrain
 - **Voice commands.** Say "Clean" to empty the fields, or "Send" / "Enter" to press Enter. Say "Twitch on" / "Twitch off" or "Kick on" / "Kick off" (also "Turn on Twitch", "Turn Kick chat off"...) to switch those chats, and "Stop listening" to stop the microphone. These are carried out, never sent anywhere.
 - **Word hints.** Names and terms Whisper should spell exactly (usernames, games, jargon).
 
-  ![The word hints window with a few names in it](docs/images/word-hints.png)
+  ![The word hints window with a few names in it](docs/images/word-hints-window.png)
 
 - **Word replacements.** Search the words the model knows and write something else in their place: an abbreviation, slang, an emoji.
 
