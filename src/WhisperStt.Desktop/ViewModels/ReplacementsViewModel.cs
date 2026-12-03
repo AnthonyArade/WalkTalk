@@ -36,7 +36,7 @@ public sealed class ReplacementsViewModel : ObservableObject
         _exceptions = [.. state.CensorExceptions];
         Categories = new (string Category, string Title)[]
         {
-            ("ethnicity", "Ethnicity"), ("gender", "Gender and sexuality"), ("disability", "Disability"), ("women", "Women"),
+            ("ethnicity", "Ethnicity"), ("gender", "LGBTQ+"), ("disability", "Disability"), ("women", "Sexism"),
             ("swearing", "Swearing"), ("sexual", "Sexual words"), ("threats", "Self-harm and threats")
         }.Select(c => new CensorSection(c.Category, c.Title, state.CensorCategories.Contains(c.Category), CategorySwitched)).ToList();
         UpdateCensored();
