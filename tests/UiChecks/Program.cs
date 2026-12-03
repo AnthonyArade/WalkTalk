@@ -21,6 +21,7 @@ using WhisperStt.Desktop.ViewModels;
 //   dialogs    opens every dialog, closes them with a click outside, and opens the microphone for a moment
 //   train      a full training (about 10 min)
 //   worc       says the hardest sentence again, reviews it and teaches it (needs a "…orcestershire…" recording)
+//   readme     takes the README's screenshots (dark theme, example words)
 //   censor     "Censor slurs" in the word replacements: the words, the innocent phrases, languages, saving, the dialog
 //   import     imports a Curses template (args[4]: the .cursestmp file), adds an avatar and plays it in the preview
 public static class Program
@@ -49,6 +50,9 @@ public static class Program
         WhisperStt.Core.Obs.OverlayImages.Directory = Path.Combine(sandbox, "overlay-images");
         ObsViewModel.PreviewDataFolder = Path.Combine(sandbox, "webview");
         VrChatChatbox.Endpoint = new IPEndPoint(IPAddress.Loopback, 9123);
+        // The README shows VRChat's real port; the card stays off, so nothing is sent.
+        if (args.Length > 3 && args[3] == "readme")
+            VrChatChatbox.Endpoint = new IPEndPoint(IPAddress.Loopback, 9000);
         TwitchApi.AuthBase = "http://127.0.0.1:9/oauth2";
         TwitchApi.ApiBase = "http://127.0.0.1:9/helix";
         File.Delete(StateStore.FilePath);
@@ -384,6 +388,36 @@ public static class Program
                     foreach (var l in log.Split('\n').Where(l => l.Trim().Length > 0).Take(4)) Console.WriteLine($"   {l.Trim()}");
                     vm.DismissStartProblemCommand.Execute(null);
                     Console.WriteLine($"after close -> shown {vm.HasStartProblem}");
+                    window.Closed += (_, _) => app.Shutdown();
+                    window.Close();
+                    return;
+                }
+                if (args.Length > 3 && args[3] == "readme")
+                {
+                    await Task.Delay(1500);
+                    Shot("main.png");
+
+                    vm.NewHint = "Moonhollow, WalkTalk, Deltarune, VRChat, Twitch";
+                    vm.AddHintCommand.Execute(null);
+                    vm.OpenHintsCommand.Execute(null);
+                    await Task.Delay(1200);
+                    Shot("word-hints.png");
+                    vm.CloseHintsCommand.Execute(null);
+
+                    var words = vm.Replacements;
+                    foreach (var (from, to) in new[] { ("see you later", "cya"), ("thank you", "ty"), ("be right back", "brb"), ("good game", "gg"), ("I don't know", "idk"), ("by the way", "btw") })
+                    {
+                        words.Query = from;
+                        words.Custom = to;
+                        words.AddCommand.Execute(null);
+                    }
+                    words.OpenCommand.Execute(null);
+                    await Task.Delay(2500);
+                    Shot("word-replacements.png");
+                    words.CensorSlurs = true;
+                    words.CensorSettingsCommand.Execute(null);
+                    await Task.Delay(1200);
+                    Shot("censor-slurs.png");
                     window.Closed += (_, _) => app.Shutdown();
                     window.Close();
                     return;

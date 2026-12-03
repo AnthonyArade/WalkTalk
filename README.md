@@ -4,6 +4,8 @@ Offline speech-to-text for Windows. Speak, and WalkTalk types what you said into
 
 WalkTalk can also learn your voice: read a set of sentences aloud and it retrains its speech model on your accent and the way you pronounce words.
 
+![WalkTalk just opened, in the dark theme](docs/images/main.png)
+
 ## Features
 
 - **Live dictation.** Each sentence is written out as soon as you pause, into every field you switched on.
@@ -15,8 +17,23 @@ WalkTalk can also learn your voice: read a set of sentences aloud and it retrain
 - **Funny mode.** The angel button next to Language (it turns into a demon when you hover it) holds playful changes to what you say: **Pirate** talk (ahoy, matey, arr), **Drunk** talk (stretched vowels, slurs, hiccups) and **UwU** (ported from the rules of [uwuify](https://github.com/Daniel-Liu-c0deb0t/uwu) by Daniel Liu, MIT License). Switch each on yourself, or let viewers turn one on for a few minutes by redeeming its reward on Twitch (channel points) or Kick. Several can be on at once.
 - **Voice commands.** Say "Clean" to empty the fields, or "Send" / "Enter" to press Enter. Say "Twitch on" / "Twitch off" or "Kick on" / "Kick off" (also "Turn on Twitch", "Turn Kick chat off"...) to switch those chats, and "Stop listening" to stop the microphone. These are carried out, never sent anywhere.
 - **Word hints.** Names and terms Whisper should spell exactly (usernames, games, jargon).
-- **Word replacements.** Search the words the model knows and write something else in their place: an abbreviation, slang, an emoji. Switch on **Censor slurs** to add a built-in list of words under your own, each written as `****` with one asterisk per letter (and read aloud as "bleep"). Its settings choose what is covered: ethnicity, LGBTQ+, disability, sexism, swearing, sexual words, self-harm and threats. It covers English in every language, plus French, Spanish, Portuguese, Italian, German and Dutch when you speak them. Take a word off the list to stop censoring it.
+
+  ![The word hints window with a few names in it](docs/images/word-hints.png)
+
+- **Word replacements.** Search the words the model knows and write something else in their place: an abbreviation, slang, an emoji.
+
+  ![The word replacements window: "by the way" is written "btw"](docs/images/word-replacements.png)
+
+- **Censor slurs.** A switch in Word replacements that adds a built-in list of words under your own, each written as `****` with one asterisk per letter (and read aloud as "bleep"). The gear beside it chooses what is censored: ethnicity, LGBTQ+, disability, sexism, swearing, sexual words, self-harm and threats (swearing and sexual words are off until you turn them on). It covers English in every language, plus French, Spanish, Portuguese, Italian, German and Dutch when you speak them. Your own replacements always win, and the ✕ on a word stops censoring it. The words stay covered until you press **Show words**, so you can open the window on stream.
+
+  ![Censor slurs switched on, with its settings open: a switch for each category](docs/images/censor-slurs.png)
+
 - **OBS overlay.** Shows each sentence on your stream through OBS Browser Sources, with as many text templates as you like, each styled your way: size, box (auto width/height, padding), font (any font on your PC, a font file you add, or Google Fonts you search and install), weight, size, color, letter case, alignment, line height, text shadow, outline, background (color, gradient, picture, or a 9-slice frame picture whose corners keep their size), border, an avatar (a picture placed anywhere that swaps to an active picture while a sentence is written, with opacity, duration and transition), text animation (character or word reveal, intervals, clear animation, replace the previous sentence) and sounds (typing, new sentence, show, hide, built-in or your own files, each with its volume), with a live preview.
+
+  ![The OBS overlay window with two text templates](docs/images/obs-overlay.png)
+
+  ![Editing a text template, with its live preview](docs/images/obs-text-template.png)
+
 - **Read aloud (TTS).** Optionally reads each sentence back with a natural Kokoro voice, also offline.
 - **Voice training.** Retrains the model on your recordings so it understands your accent better (see below).
 - **Dark and light themes.**
@@ -116,7 +133,7 @@ dotnet run --project src\WhisperStt.Desktop
 | `src/WhisperStt.Core` | Speech recognition, microphone, voice detection, models, voice training, VRChat and Twitch |
 | `src/WhisperStt.Desktop` | The WPF app (WalkTalk) |
 | `src/WhisperStt.Cli` | A small command-line tool: transcribe a file or record from the microphone |
-| `tests/UiChecks` | Drives the real window off-screen on a sandbox copy of the data, and saves screenshots |
+| `tests/UiChecks` | Drives the real window off-screen on a sandbox copy of the data, and saves screenshots (the `readme` mode takes the ones in `docs/images`) |
 | `tests/ModelChecks` | Compares how models write one recording and altered copies of it |
 | `installer` | The Inno Setup script |
 
