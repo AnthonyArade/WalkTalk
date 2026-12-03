@@ -21,6 +21,7 @@ using WhisperStt.Desktop.ViewModels;
 //   dialogs    opens every dialog, closes them with a click outside, and opens the microphone for a moment
 //   train      a full training (about 10 min)
 //   worc       says the hardest sentence again, reviews it and teaches it (needs a "…orcestershire…" recording)
+//   censor     "Censor slurs" in the word replacements: the words, the innocent phrases, languages, saving, the dialog
 //   import     imports a Curses template (args[4]: the .cursestmp file), adds an avatar and plays it in the preview
 public static class Program
 {
@@ -383,6 +384,184 @@ public static class Program
                     foreach (var l in log.Split('\n').Where(l => l.Trim().Length > 0).Take(4)) Console.WriteLine($"   {l.Trim()}");
                     vm.DismissStartProblemCommand.Execute(null);
                     Console.WriteLine($"after close -> shown {vm.HasStartProblem}");
+                    window.Closed += (_, _) => app.Shutdown();
+                    window.Close();
+                    return;
+                }
+                if (args.Length > 3 && args[3] == "censor")
+                {
+                    // ---- word replacements: "Censor slurs"
+                    var rep = vm.Replacements;
+                    var wrong = 0;
+                    void Expect(string what, string got, string expected)
+                    {
+                        if (got != expected) wrong++;
+                        Console.WriteLine($"{(got == expected ? "ok   " : "WRONG")} {what}: \"{got}\"{(got == expected ? "" : $" instead of \"{expected}\"")}");
+                    }
+                    void Own(string from, string to) { rep.Query = from; rep.Custom = to; rep.AddCommand.Execute(null); }
+                    vm.SelectedLanguage = vm.Languages.First(l => l.Code == "en");
+                    Own("by the way", "btw");
+                    Expect("off leaves it", rep.Apply("You retard, by the way."), "You retard, btw.");
+                    Expect("summary off", rep.Summary, " (1)");
+                    rep.CensorSlurs = true;
+                    Console.WriteLine($"on -> {rep.Categories.SelectMany(c => c.Words).Count()} words, summary \"{rep.Summary}\"");
+                    Expect("on", rep.Apply("You retard, by the way."), "You ******, btw.");
+                    Expect("plural, capitals", rep.Apply("Retards! RETARDED."), "*******! ********.");
+                    Expect("possessive", rep.Apply("That midget's hat"), "That ******'s hat");
+                    Expect("inside a hyphenated word", rep.Apply("a retard-level play"), "a ******-level play");
+                    Expect("phrase", rep.Apply("Porch monkeys, porch-monkey, porchmonkey"), "***** *******, *****-******, ***********");
+                    Expect("joined or not", rep.Apply("raghead rag head, towelhead towel heads, zipperhead zipper head, jewboy jew boy, ladyboy lady boy"),
+                        "******* *** ****, ********* ***** *****, ********** ****** ****, ****** *** ***, ******* **** ***");
+                    // Every word of the list, as it is listed, is hidden whole: none is lost to another entry or to a kept phrase.
+                    Expect("words that get through", string.Join(", ", rep.Categories.SelectMany(c => c.Words).Where(w => rep.Apply(w.From) != w.To).Select(w => w.From)), "");
+                    Expect("accents", rep.Apply("Maricón and maricon"), "******* and *******");
+                    foreach (var innocent in new[]
+                    {
+                        "The Nigerian raccoon was in custody, snickering about Scunthorpe.", "My Maine Coon is cute.", "A chink in the armor.",
+                        "Homo sapiens evolved.", "Dick Van Dyke, the honky-tonk and doo-wop singer.", "Spick-and-span.", "Niger and Montenegro.",
+                        "Is she male or female?", "Shit, what the fuck, damn.", "This is a spicy crack in the dike, let's go OK.", "I read Uncle Tom's Cabin.", "Therapists grape bass class pass.",
+                        "He was late, the mustard and custard were cold.", "Queer and gay people and lesbians are welcome." })
+                        Expect("innocent", rep.Apply(innocent), innocent);
+
+                    // The user's own words win, and come back under the censor when removed.
+                    var censoredCount = rep.Categories.SelectMany(c => c.Words).Count();
+                    Own("midget", "short king");
+                    Expect("own word first", rep.Apply("a midget"), "a short king");
+                    Expect("taken off the censored ones", $"{censoredCount - rep.Categories.SelectMany(c => c.Words).Count()}", "1");
+                    rep.RemoveCommand.Execute(rep.Items[0]);
+                    Expect("own word removed", rep.Apply("a midget"), "a ******");
+                    rep.AllowCommand.Execute(rep.Categories.SelectMany(c => c.Words).First(w => w.From == "midget"));
+                    Expect("allowed", rep.Apply("a midget, a retard"), "a midget, a ******");
+
+                    // The list: the user's words, the heading, the censored ones. It matches after every kind of change.
+                    List<object> Wanted()
+                    {
+                        List<object> rows = [.. rep.Items];
+                        foreach (var c in rep.Categories) if (c.Words.Count > 0) rows.AddRange([c, .. c.Words]);
+                        return rows;
+                    }
+                    void Rows(string what) => Expect($"rows {what}", $"{rep.Rows.SequenceEqual(Wanted())}", "True");
+                    Rows("with the censor on");
+                    Own("gg", "good game"); Rows("after adding");
+                    Own("by the way", "BTW"); Rows("after changing one");
+                    rep.RemoveCommand.Execute(rep.Items.First(r => r.From == "gg")); Rows("after removing");
+
+                    // Saved, without the built-in words.
+                    var savedState = StateStore.Load();
+                    Expect("saved", $"{savedState.CensorSlurs} {savedState.Replacements.Count} {string.Join(",", savedState.CensorExceptions)}", "True 1 midget");
+                    var again = new MainViewModel().Replacements;
+                    Expect("after a restart", $"{again.CensorSlurs} {again.Categories.SelectMany(c => c.Words).Count() == rep.Categories.SelectMany(c => c.Words).Count()} {again.Apply("a midget, a retard")}", "True True a midget, a ******");
+
+                    // Languages
+                    string In(string code, string text) { vm.SelectedLanguage = vm.Languages.First(l => l.Code == code); return rep.Apply(text); }
+                    Expect("French", In("fr", "Je suis en retard, plus tard le négro et le bougnoule, les abos."), "Je suis en retard, plus tard le ***** et le *********, les abos.");
+                    Expect("Spanish", In("es", "Kike tiene un gato negro, sudaca, maricones."), "Kike tiene un gato negro, ******, *********.");
+                    Expect("German", In("de", "Das Abo und das Kraut, du Kümmeltürke, Schwuchtel."), "Das Abo und das Kraut, du ***********, **********.");
+                    Expect("auto", In("auto", "You retard. Je suis en retard, sudaca, gato negro."), "You ******. Je suis en retard, ******, gato negro.");
+                    foreach (var l in vm.Languages) { vm.SelectedLanguage = l; Rows(l.Name); Console.WriteLine($"  {l.Name}: {rep.Categories.SelectMany(c => c.Words).Count()} words"); }
+                    vm.SelectedLanguage = vm.Languages.First(l => l.Code == "en");
+
+                    // The whole way: a sentence said, with the funny effects over it, and the voice.
+                    var say = typeof(MainViewModel).GetMethod("OnTranscribed", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                    void Said(string text) => say.Invoke(vm, [new TranscriptSegment(TimeSpan.Zero, TimeSpan.FromSeconds(1), text, 0.9f)]);
+                    Said("You faggots.");
+                    Expect("transcript", vm.Transcript.Last().Text, "You *******.");
+                    Said("Retard");
+                    Expect("only a slur", vm.Transcript.Last().Text, "******");
+                    vm.Funny.Uwu.IsOn = vm.Funny.Drunk.IsOn = vm.Funny.Pirate.IsOn = true;
+                    foreach (var sentence in new[] { "You faggots.", "Retard", "That retard really is the best friend of the chat." })
+                    {
+                        Said(sentence);
+                        Console.WriteLine($"  with every effect: {vm.Transcript.Last().Text}");
+                    }
+                    vm.Funny.Uwu.IsOn = vm.Funny.Drunk.IsOn = vm.Funny.Pirate.IsOn = false;
+                    Expect("read aloud", WordCensor.ForSpeech("You *******, ***** ****** *hic*"), "You bleep, bleep bleep *hic*");
+
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    for (var n = 0; n < 1000; n++) rep.Apply("That retard really is the best friend of the whole chat, by the way, and it goes on for a while.");
+                    Console.WriteLine($"a sentence takes {clock.Elapsed.TotalMicroseconds / 1000:0} µs");
+                    clock.Restart();
+                    rep.OpenCommand.Execute(null);
+                    await window.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+                    Console.WriteLine($"the dialog opens in {clock.ElapsedMilliseconds} ms");
+                    await Task.Delay(1500);
+                    Shot("censor1-on.png");
+                    rep.Categories[0].ToggleShownCommand.Execute(null);
+                    await Task.Delay(300);
+                    Shot("censor2-shown.png");
+                    rep.Query = "good";
+                    await Task.Delay(300);
+                    Shot("censor3-typing.png");
+                    rep.Query = "";
+                    rep.CensorSlurs = false;
+                    await Task.Delay(300);
+                    Expect("off again", $"{rep.Categories.SelectMany(c => c.Words).Count()} {rep.Items.Count} {rep.Apply("a retard")}", "0 1 a retard");
+                    Rows("off");
+                    Shot("censor4-off.png");
+                    rep.CensorSlurs = true;
+                    Expect("on again brings every word back", $"{rep.Categories.SelectMany(c => c.Words).Count() == censoredCount} {rep.Apply("a midget")}", "True a ******");
+                    ThemeManager.Apply(AppTheme.Light);
+                    await Task.Delay(300);
+                    Shot("censor5-light.png");
+                    // ---- the settings: each category hides its own words, and only those
+                    var parts = rep.Categories.ToDictionary(c => c.Category);
+                    Expect("on by default", string.Join(" ", rep.Categories.Where(c => c.IsOn).Select(c => c.Category)), "ethnicity gender disability women threats");
+                    void Only(params string[] on) { foreach (var c in rep.Categories) c.IsOn = on.Contains(c.Category); Rows("only " + string.Join("+", on)); }
+                    const string Mix = "paki, tranny, retard, slut, shit, porn, kill yourself";
+                    foreach (var (category, expected) in new[]
+                    {
+                        ("ethnicity", "****, tranny, retard, slut, shit, porn, kill yourself"), ("gender", "paki, ******, retard, slut, shit, porn, kill yourself"),
+                        ("disability", "paki, tranny, ******, slut, shit, porn, kill yourself"), ("women", "paki, tranny, retard, ****, shit, porn, kill yourself"),
+                        ("swearing", "paki, tranny, retard, slut, ****, porn, kill yourself"), ("sexual", "paki, tranny, retard, slut, shit, ****, kill yourself"),
+                        ("threats", "paki, tranny, retard, slut, shit, porn, **** ********") })
+                    {
+                        Only(category);
+                        Expect(category, rep.Apply(Mix), expected);
+                        Expect($"{category} words that get through ({parts[category].Words.Count})", string.Join(", ", parts[category].Words.Where(w => rep.Apply(w.From) != w.To).Select(w => w.From)), "");
+                    }
+                    Only();
+                    Expect("none on", rep.Apply(Mix) + rep.Summary, Mix + " (1)");
+                    Only("swearing", "sexual");
+                    Expect("in two categories, listed once", $"{rep.Categories.SelectMany(c => c.Words).Count(w => w.From == "dick")}", "1");
+                    parts["swearing"].IsOn = false;
+                    Expect("in two categories, one off", rep.Apply("a dick"), "a ****");
+                    rep.AllowCommand.Execute(parts["sexual"].Words.First(w => w.From == "sex")); Rows("one allowed");
+                    parts["women"].IsOn = true;
+                    Expect("allowed stays when another category is switched", rep.Apply("sex slut"), "sex ****");
+                    var kept = new MainViewModel().Replacements;
+                    Expect("categories after a restart", $"{string.Join(" ", kept.Categories.Where(c => c.IsOn).Select(c => c.Category))} {kept.Apply(Mix + ", sex")}", "women sexual paki, tranny, retard, ****, shit, ****, kill yourself, sex");
+                    parts["sexual"].IsOn = false; parts["sexual"].IsOn = true;
+                    Expect("category on again brings it back", rep.Apply("sex"), "***");
+
+                    foreach (var c in rep.Categories) c.IsOn = true;
+                    Rows("everything");
+                    Expect("everything", rep.Apply("What the fuck, bullshit! You bitches, asshole's ass. KYS."), "What the ****, ********! You *******, *******'s ***. ***.");
+                    foreach (var innocent in new[]
+                    {
+                        "The class assessed a massive passage in Scunthorpe.", "Dick Van Dyke read Moby Dick.", "A cocktail with the shiitake and a peacock.", "Damn, what the hell, crap.",
+                        "I'll kill you, I killed the boss myself.", "Hit it, sit, let's go, die another day.", "My pussy cat and my shih tzu.", "Bite the pickles in Dickens.",
+                        "Analysis of a sperm whale, the document, circumstances, Essex and Sussex.", "A same-sex couple.", "Don't be so hard on me.", "My Maine Coon is cute." })
+                        Expect("innocent", rep.Apply(innocent), innocent);
+                    Expect("French", In("fr", "Putain, quel con, la bite, sous la douche."), "******, quel ***, la ****, sous la douche.");
+                    Expect("Spanish", In("es", "Café con leche, coño."), "Café con leche, ****.");
+                    Expect("German", In("de", "Das Buch ist dick, scheiße."), "Das Buch ist dick, *******.");
+                    Expect("auto", In("auto", "Café con leche, take a bite, LUL, scheiße."), "Café con leche, take a bite, LUL, *******.");
+                    vm.SelectedLanguage = vm.Languages.First(l => l.Code == "en");
+
+                    rep.IsOpen = false;
+                    rep.OpenCommand.Execute(null);
+                    await Task.Delay(400);
+                    Shot("censor6-closed.png");
+                    rep.CensorSettingsCommand.Execute(null);
+                    parts["swearing"].IsOn = parts["sexual"].IsOn = false;
+                    await Task.Delay(400);
+                    Shot("censor7-settings.png");
+                    rep.Query = "good";
+                    window.Height = window.MinHeight;
+                    ThemeManager.Apply(AppTheme.Dark);
+                    await Task.Delay(600);
+                    Shot("censor8-small.png");
+                    Console.WriteLine(wrong == 0 ? "ALL OK" : $"{wrong} WRONG");
                     window.Closed += (_, _) => app.Shutdown();
                     window.Close();
                     return;

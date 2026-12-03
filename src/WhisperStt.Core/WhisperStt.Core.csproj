@@ -32,6 +32,8 @@
   <!-- The voice training script, run with the training kit's Python. -->
   <ItemGroup>
     <EmbeddedResource Include="Training\train.py" LogicalName="WhisperStt.Core.Training.train.py" />
+    <!-- The words "Censor slurs" hides (see WordCensor). -->
+    <EmbeddedResource Include="CensorList.txt" LogicalName="WhisperStt.Core.CensorList.txt" />
     <!-- The page OBS shows as a Browser Source (see Obs\OverlayServer). -->
     <EmbeddedResource Include="Obs\overlay.html" LogicalName="WhisperStt.Core.Obs.overlay.html" />
   </ItemGroup>

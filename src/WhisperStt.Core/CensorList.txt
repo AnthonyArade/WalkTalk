@@ -1,0 +1,1059 @@
+# The words "Censor slurs" hides, by the categories of its settings (see WordCensor). CONTENT WARNING: these are
+# the words themselves.
+#
+# Curated by hand, for speech: Whisper writes words as they are spelled, so spellings with digits are not needed.
+# The slurs were checked against dsojevic/profanity-list, Surge AI's profanity list and words/cuss (all MIT License),
+# and Wikipedia's "List of ethnic slurs". Left out: words that are mostly used innocently (cracker, spade, spook,
+# queer, fairy, nip, gypsy, cripple), mild ones (damn, hell, crap), and "I'll kill you", said all the time about games.
+#
+# Sections are [category language]. [... en] applies whatever the language, any other one only to that language and
+# to auto-detect. A word may be in several categories: it is hidden when any of them is on.
+# A plural or possessive s, and a phrase written as one word or with hyphens, are matched without being listed.
+#   word !fr es   an ordinary word in these languages: left alone there, and in auto-detect
+#   word ~fr      an ordinary word in this language: left alone there, but still censored in auto-detect
+# [keep] holds innocent phrases that contain a listed word.
+
+[ethnicity en]
+# Black people, and mixed ancestry
+nigger
+nigga
+niggah
+niggaz
+nigguh
+niga
+nigra
+nig
+nig nog
+niglet
+negress
+nigress
+niggress
+nigger lover
+nigger rigged
+negro !es pt
+negroes
+negroid
+jigaboo
+jiggaboo
+zigaboo
+darky
+darkies
+darkie
+darkey
+pickaninny
+pickaninnies
+piccaninny
+piccaninnies
+picaninny
+picaninnies
+porch monkey
+jungle bunny
+jungle bunnies
+yard ape
+spear chucker
+moon cricket
+cotton picker
+tar baby
+tar babies
+groid
+burrhead
+bootlip
+thicklips
+sheboon
+shitskin
+golliwog
+gollywog
+coon
+coonass
+mulignan
+moolinyan
+schvartze
+schwartze
+uncle tom
+dindu
+dindu nuffin
+mudshark
+mulatto
+mulattoes
+quadroon
+octoroon
+half breed
+half caste
+wigger
+whigger
+wigga
+kaffir
+kaffer
+hottentot
+# Aboriginal Australians
+abo !de nl fr
+boong
+boonga
+lubra
+gin jockey
+# Indigenous Americans
+injun
+redskin
+squaw
+timber nigger
+prairie nigger
+wagon burner
+# East and Southeast Asians
+chink
+chinky
+chinkies
+gook
+gooky
+gook eye
+zipper head
+slant eye
+slant eyed
+slopehead
+chinaman
+chinamen
+coolie
+ching chong
+ching chang chong
+ching chong chang
+jap
+buddhahead
+rice monkey
+rice nigger
+# South Asians
+paki
+pajeet
+poojeet
+curry muncher
+curry nigger
+dothead
+street shitter
+wog
+# Arabs and Muslims
+rag head
+towel head
+diaper head
+sand nigger
+sand monkey
+dune coon
+camel jockey
+camel fucker
+goat fucker
+mudslime
+muzzie
+musloid
+muzrat
+abeed
+# Latin Americans
+spic
+spick
+spik
+wetback
+beaner
+border hopper
+taco bender
+tacohead
+# Jewish people
+kike ~es
+heeb
+hymie
+yid
+sheeny
+sheenies
+jew boy
+jewess
+jewed
+oven dodger
+christ killer
+shylock
+# Europeans and white people
+wop
+dago
+dagoes
+ginzo
+greaseball
+eyetie
+polack
+kraut !de
+bohunk
+frog eater
+portagee
+khokhol
+hohol
+taig
+pikey
+pikies
+gyppo
+gippo
+gypo
+gyp
+gypped
+honky
+honkies
+honkey
+honkie
+whitey
+peckerwood
+ofay
+untermensch
+untermenschen
+
+[ethnicity fr]
+nègre
+négresse
+négrillon
+bougnoule
+bougnoul
+bounioul
+bicot
+bamboula
+boucaque
+boukak
+crouille
+youpin
+youpine
+youtre
+niakoué
+niakouée
+chinetoque
+chintok
+rital
+espingouin
+boche
+schleu
+
+[ethnicity es]
+sudaca
+negrata
+moro !it
+gabacho
+franchute
+veneco
+espalda mojada
+espaldas mojadas
+
+[ethnicity pt]
+bugre
+carcamano
+monhé
+
+[ethnicity it]
+negra !es pt
+negri
+negre
+negretto
+zingaro
+zingara
+zingari
+zingare
+giudeo
+giudei
+muso giallo
+musi gialli
+terrone
+terroni
+terrona
+terrun
+polentone
+polentoni
+crucco
+crucca
+crucchi
+
+[ethnicity de]
+neger
+negerin
+negerinnen
+kanake
+kanaken
+kanacke
+kanacken
+zigeuner
+zigeunerin
+schlitzauge
+schlitzaugen
+spaghettifresser
+kümmeltürke
+kümmeltürken
+kameltreiber
+ziegenficker
+polacke
+polacken
+itaker
+tschusch
+tschuschen
+saujude
+judensau
+judenschwein
+
+[ethnicity nl]
+neger
+negerin
+bosneger
+nikker
+roetmop
+zwartjoekel
+spleetoog
+spleetogen
+geitenneuker
+kutmarokkaan
+kutmarokkanen
+zigeuner
+mof !en
+moffen
+
+[gender en]
+# Gay, lesbian and bisexual people
+faggot
+faggit
+faggoty
+faggotry
+faggy
+fagot !fr
+fag
+fag hag
+fagtard
+dyke
+bull dyke
+bulldagger
+lesbo
+lezbo
+lezzie
+lezzer
+lezza
+homo !nl
+poofter
+pooftah
+poofta
+woofter
+bufter
+batty boy
+batty man
+batty men
+chi chi man
+fudge packer
+pillow biter
+carpet muncher
+rug muncher
+muff diver
+bean flicker
+donut puncher
+butt pirate
+bum bandit
+arse bandit
+ass bandit
+bum boy
+shirt lifter
+knob jockey
+peter puffer
+nancy boy
+sodomite
+gaywad
+gaytard
+moffie
+maricon
+# Trans and intersex people
+tranny
+trannies
+trannie
+tranner
+troon ~nl
+transtrender
+shemale
+lady boy
+cuntboy
+
+[gender fr]
+pédé
+pd !en
+pédoque
+tapette
+tarlouze
+tafiole
+tantouze
+tantouse
+fiotte
+lopette
+fif !en
+gouine
+gougnotte
+travelo
+
+[gender es]
+maricón
+maricones
+maricona
+mariconazo
+marica
+joto
+mayate
+bollera
+tortillera
+marimacho
+machorra
+travelo
+sidoso
+
+[gender pt]
+viado
+viadinho
+viadão
+bicha
+bichona
+bixa
+boiola
+baitola
+sapatão
+paneleiro
+maricas
+fufa
+traveco
+
+[gender it]
+frocio
+froci
+frocione
+ricchione
+ricchioni
+recchione
+recchioni
+culattone
+culattoni
+checca
+checche
+travone
+travoni
+
+[gender de]
+schwuchtel
+schwuchteln
+tunte
+tunten
+kampflesbe
+kampflesben
+transe !fr
+transen
+
+[gender nl]
+flikker
+
+[disability en]
+# Disabled people
+retard ~fr
+retarded
+retardo
+tard !fr
+tardo
+libtard
+leftard
+fucktard
+shittard
+mongtard
+mongoloid
+mong
+spastic
+spaz
+spazz
+spazzes
+spacker
+window licker
+sperg
+sperging
+spergy
+midget
+flid
+
+[disability fr]
+mongolien
+mongolienne
+attardé
+attardée
+
+[disability es]
+mongólico
+mongólica
+mongolo
+subnormal
+subnormales
+retardado
+retardada
+
+[disability pt]
+mongoloide
+retardado
+retardada
+
+[disability it]
+mongoloide
+mongoloidi
+handicappato
+handicappata
+handicappati
+ritardato
+ritardata
+ritardati
+
+[disability de]
+spasti
+spast
+spasten
+mongo !en
+krüppel
+behindi
+
+[disability nl]
+mongool
+
+[women en]
+# Women
+slut
+slutty
+whore
+whorish
+skank
+skanky
+thot
+femoid
+foid
+roastie
+feminazi
+
+[women fr]
+pute
+salope
+pouffiasse
+
+[women es]
+ramera
+
+[women pt]
+vagabunda
+
+[women it]
+baldracca
+baldracche
+bagascia
+mignotta
+mignotte
+zoccola
+zoccole
+
+[women de]
+schlampe
+schlampen
+nutte
+nutten
+hure
+huren
+
+[women nl]
+hoer
+hoeren
+slet
+sletten
+
+[swearing en]
+fuck
+fucked
+fucker
+fucking
+fuckin
+fucken
+fuckface
+fuckhead
+fuckwit
+fuckboy
+fuckery
+fuckton
+fuckload
+dumbfuck
+mindfuck
+clusterfuck
+motherfuck
+motherfucker
+motherfucking
+motherfuckin
+mofo
+wtf
+stfu
+shit
+shitty
+shittier
+shittiest
+shitting
+shitter
+shithead
+shithole
+shitshow
+shitstorm
+shitload
+shitless
+shitpost
+shitposting
+shite
+bullshit
+bullshitter
+bullshitting
+horseshit
+dogshit
+batshit
+apeshit
+chickenshit
+dipshit
+jack shit
+gobshite
+bitch
+bitches
+bitchy
+bitching
+biatch
+son of a bitch
+sonofabitch
+cunt
+cunty
+ass ~de
+asses
+asshole
+asshat
+asswipe
+assface
+dumbass
+jackass
+smartass
+badass
+fatass
+lardass
+arse
+arsehole
+bastard
+dick ~de
+dickhead
+prick
+cock
+cocksucker
+cocksucking
+cockhead
+pussy
+pussies
+twat
+wank
+wanker
+wanking
+tosser
+bollocks
+bellend
+bell end
+knobhead
+bugger
+piss
+pissed
+pissing
+pisser
+tits
+titties
+douche ~fr nl
+douchebag
+goddamn
+goddamned
+goddammit
+god damn
+god damned
+god dammit
+
+[swearing fr]
+putain
+merde
+merdique
+merdeux
+emmerde
+emmerder
+emmerdeur
+con !en es it pt
+conne
+connard
+connasse
+connerie
+enculé
+enculée
+enculer
+fils de pute
+foutre
+nique
+niquer
+niqué
+bordel
+couille
+bite !en
+chier
+chiant
+chiante
+salaud
+salopard
+branleur
+branler
+branlette
+ta gueule
+
+[swearing es]
+puta
+puto
+hijo de puta
+hijoputa
+mierda
+joder
+jodido
+jodida
+coño
+cabrón
+cabrona
+cabrones
+gilipollas
+pendejo
+pendeja
+chinga
+chingar
+chingada
+chingado
+verga
+polla
+culero
+carajo
+huevón
+huevones
+boludo
+pelotudo
+
+[swearing pt]
+puta
+filho da puta
+caralho
+porra
+merda
+foder
+foda
+fodido
+fodida
+buceta
+cacete
+arrombado
+cuzão
+
+[swearing it]
+cazzo
+cazzi
+cazzata
+cazzate
+merda
+stronzo
+stronza
+stronzi
+stronze
+stronzata
+stronzate
+vaffanculo
+fanculo
+culo
+coglione
+coglioni
+puttana
+puttane
+figlio di puttana
+minchia
+incazzato
+incazzata
+porco dio
+porca troia
+
+[swearing de]
+scheiße
+scheiß
+scheisse
+scheiss
+beschissen
+arsch
+arschloch
+arschlöcher
+fick
+ficken
+fickt
+gefickt
+verfickt
+verfickte
+wichser
+hurensohn
+hurensöhne
+fotze
+fotzen
+miststück
+verpiss dich
+
+[swearing nl]
+kut
+kutwijf
+klote
+klootzak
+klootzakken
+godverdomme
+lul !en
+lullen
+neuken
+tering
+tyfus
+
+[sexual en]
+sex
+sexting
+porn
+porno
+pornography
+hentai
+onlyfans
+nudes
+dick ~de
+cock
+penis
+boner
+pussy
+pussies
+vagina
+clit
+clitoris
+tits
+titty
+titties
+boob
+boobies
+nipple
+anal
+anus
+butthole
+scrotum
+testicle
+ball sack
+nut sack
+camel toe
+cum
+cumming
+cumshot
+cum dumpster
+creampie
+jizz
+semen
+sperm
+ejaculate
+ejaculating
+ejaculation
+orgasm
+orgy
+orgies
+horny
+masturbate
+masturbating
+masturbation
+jerk off
+jerking off
+jack off
+jacking off
+fap
+fapping
+blow job
+hand job
+rim job
+cocksucker
+deep throat
+doggy style
+gang bang
+threesome
+bukkake
+bdsm
+dildo
+butt plug
+milf
+dilf
+gilf
+rape
+raped
+raping
+rapist
+
+[sexual fr]
+sexe
+bite !en
+couille
+chatte
+nichon
+nibard
+vagin
+branler
+branlette
+sodomie
+sodomiser
+éjaculer
+violer
+violeur
+
+[sexual es]
+sexo
+polla
+verga
+pene
+coño
+tetas
+follar
+mamada
+
+[sexual pt]
+sexo
+caralho
+buceta
+xoxota
+punheta
+siririca
+boquete
+
+[sexual it]
+sesso
+cazzo
+cazzi
+figa
+fica !pt
+tette
+pompino
+pompini
+sborra
+sborrare
+
+[sexual de]
+schwanz
+schwänze
+titten
+muschi
+möse
+fotze
+fotzen
+ficken
+wichsen
+
+[sexual nl]
+seks
+lul !en
+kut
+tieten
+pijpen
+neuken
+
+[threats en]
+kys
+kill yourself
+kill yourselves
+killing yourself
+kill myself
+killing myself
+hang yourself
+hang myself
+neck yourself
+off yourself
+shoot yourself
+end yourself
+end your life
+unalive yourself
+slit your wrists
+slit your throat
+drink bleach
+go die
+hope you die
+die in a fire
+get cancer
+rape you
+raping you
+
+[threats fr]
+suicide toi
+tue toi
+va te pendre
+va crever
+va mourir
+
+[threats es]
+mátate
+suicídate
+
+[threats it]
+suicidati
+impiccati
+
+[threats de]
+bring dich um
+häng dich auf
+
+[threats nl]
+hang jezelf op
+maak jezelf dood
+
+[keep]
+maine coon
+coon hound
+coon cheese
+chink in the armor
+chink in the armour
+chink in his armor
+chink in his armour
+chink in her armor
+chink in her armour
+chink in my armor
+chink in my armour
+chink in your armor
+chink in your armour
+chink in our armor
+chink in our armour
+chink in their armor
+chink in their armour
+spic and span
+spick and span
+homo sapiens
+homo sapien
+homo erectus
+homo habilis
+homo neanderthalensis
+genus homo
+van dyke
+offa's dyke
+honky tonk
+doo wop
+wop wop
+kaffir lime
+negro league
+rio negro
+abo blood
+abo group
+squaw valley
+royal troon
+uncle tom's cabin
+tranny fluid
+en retard
+de retard
+du retard
+le retard
+un retard
+sans retard
+plus tard
+trop tard
+tôt ou tard
+moros y cristianos
+flikker op
+dick van dyke
+dick tracy
+dick cheney
+dick clark
+dick grayson
+dick's sporting goods
+moby dick
+philip k dick
+cock a doodle doo
+pussy cat
+pussy willow
+prick your finger
+prick my finger
+same sex
+opposite sex
+sperm whale
+cum laude

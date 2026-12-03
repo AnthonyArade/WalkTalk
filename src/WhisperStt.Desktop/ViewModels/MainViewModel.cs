@@ -102,7 +102,7 @@ public sealed class MainViewModel : ObservableObject
                 if (e.PropertyName == nameof(IStreamWatcher.WatchesStream))
                     await CheckStreamAsync();
             };
-        Replacements = new ReplacementsViewModel(state.Replacements, () => SelectedModel, SaveState);
+        Replacements = new ReplacementsViewModel(state, () => SelectedModel, () => SelectedLanguage.Code, SaveState);
         ReadAloud = new ReadAloudViewModel(state, SaveState, Post);
         ReadAloud.ReadingChanged += OnReadingAloudChanged;
         ReadAloud.PropertyChanged += (_, e) =>
@@ -221,7 +221,13 @@ public sealed class MainViewModel : ObservableObject
     public LanguageOption SelectedLanguage
     {
         get => _selectedLanguage;
-        set { if (SetProperty(ref _selectedLanguage, value)) SaveState(); }
+        set
+        {
+            if (!SetProperty(ref _selectedLanguage, value))
+                return;
+            Replacements?.LanguageChanged(); // null only while the constructor is still running
+            SaveState();
+        }
     }
 
     // Names and terms Whisper should expect, so it spells them right (e.g. "Moonhollow, Twitch, GG").
@@ -599,7 +605,7 @@ public sealed class MainViewModel : ObservableObject
             return;
         }
         // ... and then the Funny mode (uwu speak while it is on).
-        var text = command is null ? Funny.Transform(WordReplacements.Apply(segment.Text, Replacements.Items)) : segment.Text;
+        var text = command is null ? Funny.Transform(Replacements.Apply(segment.Text)) : segment.Text;
         var targets = Targets.Where(t => t.IsOn).ToList();
         var deliveries = targets.Select(t => new DeliveryViewModel(t.Name)).ToList();
         var vrChat = VrChat.IsOn ? new DeliveryViewModel(VrChatViewModel.Name) : null;
@@ -624,7 +630,7 @@ public sealed class MainViewModel : ObservableObject
             Kick.Deliver(command, text, kick);
         if (command is null)
         {
-            ReadAloud.Speak(text);
+            ReadAloud.Speak(WordCensor.ForSpeech(text));
             Obs.Show(text);
         }
         else if (command == VoiceCommand.Clear)
@@ -755,7 +761,7 @@ public sealed class MainViewModel : ObservableObject
                 Transcript.Remove(other);
         }
         line.Heard = text;
-        line.Text = WordReplacements.Apply(text, Replacements.Items);
+        line.Text = Replacements.Apply(text);
         line.IsCorrected = true;
         line.IsReviewing = false;
         ForgetOldAudio();
@@ -932,7 +938,7 @@ public sealed class MainViewModel : ObservableObject
             // These are null only while the constructor is still running; keep what was loaded then.
             if (VoiceTraining is null || ReadAloud is null || Replacements is null || VrChat is null || Twitch is null || Kick is null || Funny is null || Obs is null)
                 return;
-            state.Replacements = Replacements.Items.ToList();
+            Replacements.WriteTo(state);
             state.VrChat = VrChat.IsOn;
             state.FoldedCards = new (string Name, bool Folded)[] { (VrChatViewModel.Name, VrChat.IsFolded), (TwitchViewModel.Name, Twitch.IsFolded), (KickViewModel.Name, Kick.IsFolded) }
                 .Where(c => c.Folded).Select(c => c.Name).ToList();

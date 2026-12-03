@@ -31,6 +31,11 @@ public sealed class AppState
     public Dictionary<string, double> TrainingStepSeconds { get; set; } = [];
     // "When you hear From, write To": abbreviations, slang...
     public List<Replacement> Replacements { get; set; } = [];
+    // "Censor slurs", and its categories that are on. The words come from the app, so only the ones the user took
+    // off the list are saved. Swearing and sexual words are off until asked for.
+    public bool CensorSlurs { get; set; }
+    public List<string> CensorCategories { get; set; } = ["ethnicity", "gender", "disability", "women", "threats"];
+    public List<string> CensorExceptions { get; set; } = [];
     // The built-in VRChat chatbox destination.
     public bool VrChat { get; set; }
     // The built-in Twitch chat destination. The sign-in itself is kept apart, encrypted (TwitchTokenStore).
