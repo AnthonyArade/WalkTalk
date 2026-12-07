@@ -6,8 +6,10 @@ namespace WhisperStt.Core;
 // these AND Whisper wasn't sure of it, so a clearly said "Thank you!" still goes through.
 public static class PhantomPhrases
 {
-    // Real speech scores about 0.75-0.95; phantoms that get past the general 0.5 floor sit just above it.
-    public const float MinProbability = 0.8f;
+    // Short sentences score lower than long ones: a clearly said "Thank you." or "Thanks." scores only 0.59-0.74 (medium
+    // and turbo, several voices and speeds), while phantoms that get past the voice detector score about 0.3 and are
+    // already dropped by the general 0.5 floor. This catches the few just above that floor without touching real ones.
+    public const float MinProbability = 0.55f;
 
     // Compared by TextKey.Plain (lowercase letters and digits only), so case, spaces and punctuation don't matter:
     // "Thank you." and "thank you!" are the same. Accented letters are kept, so both spellings are listed where needed.
