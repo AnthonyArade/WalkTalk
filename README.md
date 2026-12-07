@@ -9,6 +9,7 @@ WalkTalk can also learn your voice: read a set of sentences aloud and it retrain
 ## Features
 
 - **Live dictation.** Each sentence is written out as soon as you pause, into every field you switched on.
+- **No phantom phrases.** Whisper tends to "hear" video sign-offs in breathing, typing or quiet: "Thank you.", "Thanks for watching!", "Bye.", "Merci d'avoir regardé"... WalkTalk only passes on audio where the Silero voice detector hears a voice, then drops a sentence that is nothing but one of these phrases when Whisper wasn't sure of it (a "thank you" you say clearly still goes through). The list covers English, French, Spanish, Portuguese, Italian, German and Dutch. Subtitle credits ("Subtitles by the Amara.org community") and sound captions ("[Music]") are removed too, and when Whisper gets stuck repeating a word or sentence, the repeats are cut back to five.
 - **Any app.** Click "Add field", then click a text box in any app. WalkTalk remembers it and writes there, optionally pressing Enter after each sentence.
 - **VRChat chatbox.** Sends each sentence to VRChat through OSC (127.0.0.1:9000), with the typing bubble while you speak.
 - **Twitch chat.** Connect your Twitch account (OAuth, in your browser) and each sentence is posted in the channel of your choice. The sign-in is stored encrypted for your Windows account only. With an OBS text template on, "I'm streaming" stops listening by itself when your stream ends.
@@ -176,6 +177,7 @@ Releases are built from this repository by [GitHub Actions](.github/workflows/bu
 - Voice training needs an NVIDIA graphics card.
 - Releases are not code-signed yet (see [Code signing policy](#code-signing-policy)), so SmartScreen or Smart App Control may warn about or block them.
 - A voice command only works when said on its own: pause briefly before and after it.
+- The phantom phrase filter can't tell an unsure but real "thank you" from an invented one: a quiet or mumbled one may be dropped. Sentences Whisper invents in the middle of real speech can still get through.
 
 ### Building with Kick
 
