@@ -138,7 +138,7 @@ public sealed partial class WhisperEngine : IAsyncDisposable
         await foreach (var segment in _processor.ProcessAsync(wav, ct).ConfigureAwait(false))
         {
             var text = CleanText(segment.Text, _hints);
-            if (text is not null && segment.Probability >= MinProbability)
+            if (text is not null && segment.Probability >= MinProbability && !PhantomPhrases.ShouldDrop(text, segment.Probability))
                 yield return new TranscriptSegment(segment.Start, segment.End, HintCorrector.Apply(text, _hints), segment.Probability);
         }
     }
@@ -155,7 +155,51 @@ public sealed partial class WhisperEngine : IAsyncDisposable
             return null;
         if (hints is { Count: >= 2 } && TextKey.Plain(text) == TextKey.Plain(string.Concat(hints)))
             return null;
-        return text;
+        return CollapseRepeats(text);
+    }
+
+    // Whisper sometimes loops: "I I I I I I I I" or one phrase over and over. A word or phrase of up to 8 words said
+    // more than 5 times in a row is cut back to 5; real speech goes up to about 5 ("no, no, no, no, no").
+    public const int MaxRepeats = 5;
+    private const int MaxRepeatedWords = 8;
+
+    public static string CollapseRepeats(string text)
+    {
+        var words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToList();
+        var keys = words.Select(TextKey.Plain).ToList();
+        for (var i = 0; i < words.Count; i++)
+        {
+            for (var n = 1; n <= MaxRepeatedWords && i + n * (MaxRepeats + 1) <= words.Count; n++)
+            {
+                if (keys.Skip(i).Take(n).Any(k => k.Length == 0))
+                    continue;
+                var times = 1;
+                while (i + (times + 1) * n <= words.Count && Same(i, i + times * n, n))
+                    times++;
+                if (times <= MaxRepeats)
+                    continue;
+                var from = i + MaxRepeats * n;
+                var count = (times - MaxRepeats) * n;
+                // Keep the punctuation that ended the run ("No, no, ... no." keeps its full stop, not a comma).
+                var kept = words[from - 1];
+                words[from - 1] = kept[..^TrailingPunctuation(kept).Length] + TrailingPunctuation(words[from + count - 1]);
+                words.RemoveRange(from, count);
+                keys.RemoveRange(from, count);
+                break;
+            }
+        }
+        return string.Join(' ', words);
+
+        bool Same(int a, int b, int n)
+        {
+            for (var k = 0; k < n; k++)
+                if (keys[a + k] != keys[b + k])
+                    return false;
+            return true;
+        }
+
+        static string TrailingPunctuation(string word) =>
+            new(word.Reverse().TakeWhile(c => !char.IsLetterOrDigit(c)).Reverse().ToArray());
     }
 
     [GeneratedRegex(@"\*[^*]*\*|\[[^\]]*\]|\([^)]*\)|[♪♫]+")]
