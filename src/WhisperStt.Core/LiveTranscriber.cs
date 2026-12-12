@@ -15,9 +15,11 @@ public sealed class LiveTranscriber : IAsyncDisposable
     private int _pending;
     private bool _stopRequested;
 
-    public LiveTranscriber(WhisperEngine engine)
+    // voiceLevel: the user's usual loudness, kept by the app across listening sessions on the same microphone.
+    public LiveTranscriber(WhisperEngine engine, VoiceLevel? voiceLevel = null)
     {
         _engine = engine;
+        VoiceLevel = voiceLevel ?? new VoiceLevel();
         _detector = new SpeechDetector();
         _detector.LevelChanged += level => LevelChanged?.Invoke(level);
         _detector.SpeakingChanged += speaking => SpeakingChanged?.Invoke(speaking);
@@ -39,6 +41,9 @@ public sealed class LiveTranscriber : IAsyncDisposable
     public event Action<TranscriptSegment>? Transcribed;  // times are relative to the start of capture
     public event Action<Exception>? TranscriptionFailed;
     public event Action<Exception>? MicrophoneFailed;
+    public event Action<string, string>? Ignored;          // a sentence Whisper wrote that was dropped, and why
+
+    public VoiceLevel VoiceLevel { get; }
 
     // While true the microphone is ignored, e.g. while text-to-speech plays through speakers.
     public bool Muted { get; set; }
@@ -83,7 +88,21 @@ public sealed class LiveTranscriber : IAsyncDisposable
                     continue;
                 var offset = segment.Offset + speech.Offset;
                 var clip = KeepAudio ? new SpokenClip(speech.Wav.ToArray()) : null;
+                var said = new List<TranscriptSegment>();
                 await foreach (var s in _engine.TranscribeAsync(speech.Wav).ConfigureAwait(false))
+                    said.Add(s);
+                if (said.Count == 0)
+                    continue;
+
+                // Far quieter than the user's voice: a breath, a mouth noise or someone in the background.
+                var text = string.Join(' ', said.Select(s => s.Text));
+                if (VoiceLevel.Reject(text, speech.Loudness) is { } why)
+                {
+                    Ignored?.Invoke(text, why);
+                    continue;
+                }
+                VoiceLevel.Learn(speech.Loudness, speech.Speech, said.Average(s => s.Probability));
+                foreach (var s in said)
                     Transcribed?.Invoke(s with { Start = s.Start + offset, End = s.End + offset, Clip = clip });
             }
             catch (Exception ex)

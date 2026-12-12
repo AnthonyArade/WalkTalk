@@ -20,10 +20,13 @@ public sealed class SpokenClip(byte[] wav)
 }
 
 // The speech part of a clip, ready for Whisper. Offset: where it starts within the original clip.
-public sealed class SpeechClip(MemoryStream wav, TimeSpan offset) : IDisposable
+// Loudness: the RMS level of the parts Silero heard as a voice. Speech: how much voice it heard in all.
+public sealed class SpeechClip(MemoryStream wav, TimeSpan offset, double loudness = 0, TimeSpan speech = default) : IDisposable
 {
     public MemoryStream Wav { get; } = wav;
     public TimeSpan Offset { get; } = offset;
+    public double Loudness { get; } = loudness;
+    public TimeSpan Speech { get; } = speech;
     public void Dispose() => Wav.Dispose();
 }
 
@@ -130,7 +133,17 @@ public sealed partial class WhisperEngine : IAsyncDisposable
         var padded = new float[Math.Max(length, (int)(MinClip.TotalSeconds * rate))];
         var lead = (padded.Length - length) / 2;
         Array.Copy(samples, from, padded, lead, length);
-        return new SpeechClip(AudioFiles.ToWav(padded), TimeSpan.FromSeconds((double)(from - lead) / rate));
+
+        double sum = 0;
+        long count = 0;
+        foreach (var s in speech)
+        {
+            var end = Math.Min(samples.Length, (int)(s.End.TotalSeconds * rate));
+            for (var i = Math.Max(0, (int)(s.Start.TotalSeconds * rate)); i < end; i++, count++)
+                sum += samples[i] * samples[i];
+        }
+        var loudness = count > 0 ? Math.Sqrt(sum / count) : 0;
+        return new SpeechClip(AudioFiles.ToWav(padded), TimeSpan.FromSeconds((double)(from - lead) / rate), loudness, total);
     }
 
     public async IAsyncEnumerable<TranscriptSegment> TranscribeAsync(Stream wav, [EnumeratorCancellation] CancellationToken ct = default)
@@ -155,16 +168,32 @@ public sealed partial class WhisperEngine : IAsyncDisposable
             return null;
         if (hints is { Count: >= 2 } && TextKey.Plain(text) == TextKey.Plain(string.Concat(hints)))
             return null;
-        return CollapseRepeats(text);
+        // A runaway loop ("Zzzzzzzz...", "p-p-p-p-p...", "no, no, no..." 15 times or more) is never real speech.
+        if (LetterLoop().IsMatch(text))
+            return null;
+        var collapsed = CollapseRepeats(text, out var longestRun);
+        return longestRun >= RunawayRepeats ? null : collapsed;
     }
+
+    // A loop this long is Whisper stuck, not speech: the whole sentence is dropped rather than cut back to 5.
+    public const int RunawayRepeats = 15;
+
+    // The same 1-4 characters (starting with a letter) 15 times or more in a row within one word. A real "Noooo" or
+    // "hahaha" stays well under that.
+    [GeneratedRegex(@"(\p{L}\S{0,3}?)\1{14,}", RegexOptions.IgnoreCase)]
+    private static partial Regex LetterLoop();
 
     // Whisper sometimes loops: "I I I I I I I I" or one phrase over and over. A word or phrase of up to 8 words said
     // more than 5 times in a row is cut back to 5; real speech goes up to about 5 ("no, no, no, no, no").
     public const int MaxRepeats = 5;
     private const int MaxRepeatedWords = 8;
 
-    public static string CollapseRepeats(string text)
+    public static string CollapseRepeats(string text) => CollapseRepeats(text, out _);
+
+    // longestRun: the most times a word or phrase was said in a row.
+    public static string CollapseRepeats(string text, out int longestRun)
     {
+        longestRun = 1;
         var words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToList();
         var keys = words.Select(TextKey.Plain).ToList();
         for (var i = 0; i < words.Count; i++)
@@ -176,6 +205,7 @@ public sealed partial class WhisperEngine : IAsyncDisposable
                 var times = 1;
                 while (i + (times + 1) * n <= words.Count && Same(i, i + times * n, n))
                     times++;
+                longestRun = Math.Max(longestRun, times);
                 if (times <= MaxRepeats)
                     continue;
                 var from = i + MaxRepeats * n;

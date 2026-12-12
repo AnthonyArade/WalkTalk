@@ -26,6 +26,9 @@ public sealed class MainViewModel : ObservableObject
     private readonly Channel<Delivery> _deliveries = Channel.CreateUnbounded<Delivery>(new() { SingleReader = true });
     private WhisperEngine? _engine;
     private LiveTranscriber? _transcriber;
+    // How loud the user's voice usually is on the chosen microphone, so far quieter sounds aren't taken for speech.
+    private readonly VoiceLevel _voiceLevel = new();
+    private string? _voiceLevelMicrophone;
     private DateTime _sessionStart;
     private CancellationTokenSource? _pickCancellation;
     private readonly DispatcherTimer _undoTimer = new() { Interval = TimeSpan.FromSeconds(8) };
@@ -420,7 +423,12 @@ public sealed class MainViewModel : ObservableObject
                     message => Post(() => StatusText = message));
             }
 
-            var transcriber = new LiveTranscriber(_engine);
+            if (_voiceLevelMicrophone != SelectedMicrophone)
+            {
+                _voiceLevel.Reset();
+                _voiceLevelMicrophone = SelectedMicrophone;
+            }
+            var transcriber = new LiveTranscriber(_engine, _voiceLevel);
             // With the voice model, the audio of each sentence is kept for a while, so a transcript the
             // user corrects can be learned from. It needs a voice model that can be updated, used in the
             // language it was trained for.
@@ -433,6 +441,7 @@ public sealed class MainViewModel : ObservableObject
             transcriber.SpeakingChanged += speaking => Post(() => IsSpeaking = speaking);
             transcriber.BusyChanged += busy => Post(() => IsBusy = busy);
             transcriber.Transcribed += segment => Post(() => OnTranscribed(segment));
+            transcriber.Ignored += (text, why) => ErrorLog.Note($"Ignored a {text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length}-word sentence: {why}");
             transcriber.TranscriptionFailed += ex =>
             {
                 ErrorLog.Write("Couldn't transcribe a sentence", ex);

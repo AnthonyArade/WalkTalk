@@ -15,10 +15,15 @@ public static class ErrorLog
     private static readonly Lock Gate = new();
 
     // Records an error; returns the text written, for "Copy details".
-    public static string Write(string what, Exception? ex = null)
+    public static string Write(string what, Exception? ex = null) =>
+        Append($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] WalkTalk {typeof(ErrorLog).Assembly.GetName().Version} · {Environment.OSVersion} · {what}" +
+                    (ex is null ? "" : Environment.NewLine + ex) + Environment.NewLine + Environment.NewLine);
+
+    // A one-line note of something WalkTalk decided on its own (e.g. a sentence it ignored), never what was said.
+    public static void Note(string what) => Append($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {what}" + Environment.NewLine);
+
+    private static string Append(string entry)
     {
-        var entry = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] WalkTalk {typeof(ErrorLog).Assembly.GetName().Version} · {Environment.OSVersion} · {what}" +
-                    (ex is null ? "" : Environment.NewLine + ex) + Environment.NewLine + Environment.NewLine;
         try
         {
             lock (Gate)
