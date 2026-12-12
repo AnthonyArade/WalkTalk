@@ -177,7 +177,7 @@ Releases are built from this repository by [GitHub Actions](.github/workflows/bu
 - Voice training needs an NVIDIA graphics card.
 - Releases are not code-signed yet (see [Code signing policy](#code-signing-policy)), so SmartScreen or Smart App Control may warn about or block them.
 - A voice command only works when said on its own: pause briefly before and after it.
-- WalkTalk learns your usual loudness from your first few clear sentences each time it starts, so the quiet-sound check only begins after that. Speaking far more softly than usual (under about a third of your normal level) may be ignored, and a phantom phrase like "Thank you" needs at least 40% of it. Sentences Whisper invents in the middle of real speech can still get through.
+- WalkTalk learns your usual loudness from your first two clear sentences on a microphone and remembers it, so the quiet-sound check only begins after that the very first time. Speaking far more softly than usual (under about a third of your normal level) may be ignored, and a phantom phrase like "Thank you" needs at least 40% of it. Sentences Whisper invents in the middle of real speech can still get through.
 
 ### Building with Kick
 
