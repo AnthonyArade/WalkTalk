@@ -44,6 +44,11 @@ public sealed partial class WhisperEngine : IAsyncDisposable
     private static readonly string[] SubtitleCredits =
         ["amara.org", "sous-titrage", "sous-titres réalisés", "sous-titres par", "subtitles by", "subtitled by", "transcribed by"];
 
+    // Captions Whisper writes for sounds, here on their own without brackets (compared by TextKey.Plain).
+    private static readonly HashSet<string> BareSoundCaptions =
+        ["music", "musique", "música", "musica", "musik", "muziek", "applause", "applaudissements", "aplausos", "applausi",
+         "laughter", "laughs", "rires", "risas", "risos", "risate", "lachen", "gelächter", "silence", "silencio", "noise"];
+
     private readonly WhisperFactory _factory;
     private readonly WhisperProcessor _processor;
     private readonly WhisperVadFactory _vadFactory;
@@ -163,6 +168,9 @@ public sealed partial class WhisperEngine : IAsyncDisposable
     {
         var text = Whitespace().Replace(SoundCaptions().Replace(raw, " "), " ").Trim();
         if (!text.Any(char.IsLetterOrDigit))
+            return null;
+        // A sound caption written without its brackets: "Music.", "Applause!"
+        if (BareSoundCaptions.Contains(TextKey.Plain(text)))
             return null;
         if (SubtitleCredits.Any(credit => text.Contains(credit, StringComparison.OrdinalIgnoreCase)))
             return null;

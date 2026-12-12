@@ -29,6 +29,7 @@ public sealed class MainViewModel : ObservableObject
     // How loud the user's voice usually is on the chosen microphone, so far quieter sounds aren't taken for speech.
     private readonly VoiceLevel _voiceLevel = new();
     private string? _voiceLevelMicrophone;
+    private Dictionary<string, List<double>> _voiceLevels = [];
     private DateTime _sessionStart;
     private CancellationTokenSource? _pickCancellation;
     private readonly DispatcherTimer _undoTimer = new() { Interval = TimeSpan.FromSeconds(8) };
@@ -55,6 +56,7 @@ public sealed class MainViewModel : ObservableObject
         _reviewActions = new ReviewActions(StartReview, SaveReview, CancelReview);
         var state = StateStore.Load();
         _selectedMicrophone = Microphones.Contains(state.Microphone) ? state.Microphone : Microphones.FirstOrDefault();
+        _voiceLevels = state.VoiceLevels ?? [];
         RefreshModels();
         _selectedModel = Models.Contains(state.Model) ? state.Model : "turbo";
         _selectedLanguage = Languages.FirstOrDefault(l => l.Code == state.TranscriptionLanguage)
@@ -425,7 +427,7 @@ public sealed class MainViewModel : ObservableObject
 
             if (_voiceLevelMicrophone != SelectedMicrophone)
             {
-                _voiceLevel.Reset();
+                _voiceLevel.Restore(SelectedMicrophone is { } mic ? _voiceLevels.GetValueOrDefault(mic) : null);
                 _voiceLevelMicrophone = SelectedMicrophone;
             }
             var transcriber = new LiveTranscriber(_engine, _voiceLevel);
@@ -441,7 +443,11 @@ public sealed class MainViewModel : ObservableObject
             transcriber.SpeakingChanged += speaking => Post(() => IsSpeaking = speaking);
             transcriber.BusyChanged += busy => Post(() => IsBusy = busy);
             transcriber.Transcribed += segment => Post(() => OnTranscribed(segment));
-            transcriber.Ignored += (text, why) => ErrorLog.Note($"Ignored a {text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length}-word sentence: {why}");
+            // How loud each sentence was compared with the user's voice, and whether it was kept: never its words.
+            transcriber.Judged += (text, share, why) => ErrorLog.Note(
+                $"Heard a {text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length}-word sentence " +
+                (share is { } s ? $"at {s:0.00}x your usual voice" : $"(still learning your voice level, {_voiceLevel.Count} of {VoiceLevel.Needed})") +
+                (why is null ? ": kept" : $": ignored, {why}"));
             transcriber.TranscriptionFailed += ex =>
             {
                 ErrorLog.Write("Couldn't transcribe a sentence", ex);
@@ -546,6 +552,11 @@ public sealed class MainViewModel : ObservableObject
 
         StatusText = "Finishing the last sentence…";
         await transcriber.DisposeAsync();
+        if (_voiceLevelMicrophone is { } levelMic && _voiceLevel.Count > 0)
+        {
+            _voiceLevels[levelMic] = _voiceLevel.Snapshot();
+            SaveState();
+        }
 
         // Free the graphics card's memory for other apps (games...) while not listening.
         // The next Start loads the model again, which takes a few seconds.
@@ -954,6 +965,7 @@ public sealed class MainViewModel : ObservableObject
             Twitch.WriteTo(state);
             Kick.WriteTo(state);
             Funny.WriteTo(state);
+            state.VoiceLevels = _voiceLevels;
             Obs.WriteTo(state);
             VoiceTraining.WriteTo(state);
             ReadAloud.WriteTo(state);

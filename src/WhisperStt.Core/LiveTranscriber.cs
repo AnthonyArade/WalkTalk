@@ -41,7 +41,9 @@ public sealed class LiveTranscriber : IAsyncDisposable
     public event Action<TranscriptSegment>? Transcribed;  // times are relative to the start of capture
     public event Action<Exception>? TranscriptionFailed;
     public event Action<Exception>? MicrophoneFailed;
-    public event Action<string, string>? Ignored;          // a sentence Whisper wrote that was dropped, and why
+    // Each clip Whisper wrote something for: its text, how loud it was compared with the user's usual voice (null while
+    // still learning) and why it was dropped (null when kept).
+    public event Action<string, double?, string?>? Judged;
 
     public VoiceLevel VoiceLevel { get; }
 
@@ -96,11 +98,10 @@ public sealed class LiveTranscriber : IAsyncDisposable
 
                 // Far quieter than the user's voice: a breath, a mouth noise or someone in the background.
                 var text = string.Join(' ', said.Select(s => s.Text));
-                if (VoiceLevel.Reject(text, speech.Loudness) is { } why)
-                {
-                    Ignored?.Invoke(text, why);
+                var why = VoiceLevel.Reject(text, speech.Loudness);
+                Judged?.Invoke(text, VoiceLevel.ShareOf(speech.Loudness), why);
+                if (why is not null)
                     continue;
-                }
                 VoiceLevel.Learn(speech.Loudness, speech.Speech, said.Average(s => s.Probability));
                 foreach (var s in said)
                     Transcribed?.Invoke(s with { Start = s.Start + offset, End = s.End + offset, Clip = clip });

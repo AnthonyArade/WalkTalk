@@ -64,6 +64,8 @@ public sealed class AppState
     public bool FunnyKickRedeem { get; set; }
     public string FunnyRewardTitle { get; set; } = "UwU mode";
     public double FunnyRewardMinutes { get; set; } = 2;
+    // How loud the user's voice usually is, per microphone (see VoiceLevel), so the quiet-sound check works from the start.
+    public Dictionary<string, List<double>> VoiceLevels { get; set; } = [];
     // The built-in cards folded to their name and switch ("VRChat", "Twitch", "Kick").
     public List<string> FoldedCards { get; set; } = [];
     public List<TargetState> Targets { get; set; } = [];

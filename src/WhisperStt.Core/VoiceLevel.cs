@@ -11,11 +11,12 @@ public sealed class VoiceLevel
     public const double MinShare = 0.3;
     // A sentence that is nothing but a phantom phrase must be at least this loud to be kept.
     public const double MinPhantomShare = 0.4;
-    // Only clear sentences teach the usual level: at least this much voice, said with confidence.
-    public static readonly TimeSpan MinLearnSpeech = TimeSpan.FromSeconds(1);
-    public const float MinLearnProbability = 0.7f;
+    // Only clear sentences teach the usual level: at least this much voice, said with confidence. Short enough that
+    // "Good morning." counts.
+    public static readonly TimeSpan MinLearnSpeech = TimeSpan.FromSeconds(0.6);
+    public const float MinLearnProbability = 0.6f;
     private const int Remembered = 20;
-    private const int Needed = 3;   // until then nothing is judged
+    public const int Needed = 2;   // until then nothing is judged
 
     private readonly List<double> _recent = [];
     private readonly Lock _gate = new();
@@ -47,6 +48,23 @@ public sealed class VoiceLevel
             _recent.Add(loudness);
             if (_recent.Count > Remembered)
                 _recent.RemoveAt(0);
+        }
+    }
+
+    // How many clear sentences it has learned from (at most 20).
+    public int Count { get { lock (_gate) return _recent.Count; } }
+
+    // The levels learned so far, to keep for the next time WalkTalk starts.
+    public List<double> Snapshot() { lock (_gate) return [.. _recent]; }
+
+    // Starts again from levels kept from an earlier session (on the same microphone).
+    public void Restore(IEnumerable<double>? levels)
+    {
+        lock (_gate)
+        {
+            _recent.Clear();
+            if (levels is not null)
+                _recent.AddRange(levels.Where(l => l > 0 && double.IsFinite(l)).TakeLast(Remembered));
         }
     }
 
