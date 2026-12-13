@@ -20,13 +20,10 @@ public sealed class SpokenClip(byte[] wav)
 }
 
 // The speech part of a clip, ready for Whisper. Offset: where it starts within the original clip.
-// Loudness: the RMS level of the parts Silero heard as a voice. Speech: how much voice it heard in all.
-public sealed class SpeechClip(MemoryStream wav, TimeSpan offset, double loudness = 0, TimeSpan speech = default) : IDisposable
+public sealed class SpeechClip(MemoryStream wav, TimeSpan offset) : IDisposable
 {
     public MemoryStream Wav { get; } = wav;
     public TimeSpan Offset { get; } = offset;
-    public double Loudness { get; } = loudness;
-    public TimeSpan Speech { get; } = speech;
     public void Dispose() => Wav.Dispose();
 }
 
@@ -124,31 +121,50 @@ public sealed partial class WhisperEngine : IAsyncDisposable
     public SpeechClip? ExtractSpeech(byte[] wav)
     {
         var samples = AudioFiles.ReadSamples(wav);
-        var speech = _vad.DetectSpeech(samples).ToList();
-        var total = speech.Aggregate(TimeSpan.Zero, (sum, s) => sum + (s.End - s.Start));
-        if (speech.Count == 0 || total < MinSpeech)
-            return null;
+        var voice = FindVoice(samples);
+        return voice.Count == 0 ? null : Cut(samples, voice);
+    }
 
+    // The same, keeping only what the user said themselves. Empty when there was no voice, or only other people's;
+    // match is null when there was no voice at all.
+    public IReadOnlyList<SpeechClip> ExtractSpeechOf(VoicePrint user, byte[] wav, out VoiceMatch? match)
+    {
+        match = null;
+        var samples = AudioFiles.ReadSamples(wav);
+        var voice = FindVoice(samples);
+        if (voice.Count == 0)
+            return [];
+        var mine = user.Find(samples, voice, out match);
+        // Padding a part must not bring the neighbouring voice back in, so it stops at what belongs to someone else.
+        return mine.Select(part => Cut(samples, part,
+            voice.Where(v => v.From < part[0].From).Select(v => Math.Min(v.To, part[0].From)).DefaultIfEmpty(0).Max(),
+            voice.Where(v => v.To > part[^1].To).Select(v => Math.Max(v.From, part[^1].To)).DefaultIfEmpty(samples.Length).Min())).ToList();
+    }
+
+    // Where Silero hears a human voice; nothing when it adds up to less than a quarter of a second.
+    private List<VoiceRange> FindVoice(float[] samples)
+    {
         var rate = AudioFiles.WhisperFormat.SampleRate;
-        var from = Math.Max(0, (int)((speech[0].Start - SpeechPadding).TotalSeconds * rate));
-        var to = Math.Min(samples.Length, (int)((speech[^1].End + SpeechPadding).TotalSeconds * rate));
+        var voice = _vad.DetectSpeech(samples)
+            .Select(s => new VoiceRange(Math.Max(0, (int)(s.Start.TotalSeconds * rate)), Math.Min(samples.Length, (int)(s.End.TotalSeconds * rate))))
+            .Where(v => v.Length > 0)
+            .ToList();
+        return voice.Sum(v => v.Length) < MinSpeech.TotalSeconds * rate ? [] : voice;
+    }
+
+    private static SpeechClip Cut(float[] samples, List<VoiceRange> voice, int notBefore = 0, int notAfter = int.MaxValue)
+    {
+        var rate = AudioFiles.WhisperFormat.SampleRate;
+        var padding = (int)(SpeechPadding.TotalSeconds * rate);
+        var from = Math.Max(notBefore, voice[0].From - padding);
+        var to = Math.Min(Math.Min(samples.Length, notAfter), voice[^1].To + padding);
 
         // Very short words are centred in silence: trailing silence alone invites invented endings.
         var length = to - from;
         var padded = new float[Math.Max(length, (int)(MinClip.TotalSeconds * rate))];
         var lead = (padded.Length - length) / 2;
         Array.Copy(samples, from, padded, lead, length);
-
-        double sum = 0;
-        long count = 0;
-        foreach (var s in speech)
-        {
-            var end = Math.Min(samples.Length, (int)(s.End.TotalSeconds * rate));
-            for (var i = Math.Max(0, (int)(s.Start.TotalSeconds * rate)); i < end; i++, count++)
-                sum += samples[i] * samples[i];
-        }
-        var loudness = count > 0 ? Math.Sqrt(sum / count) : 0;
-        return new SpeechClip(AudioFiles.ToWav(padded), TimeSpan.FromSeconds((double)(from - lead) / rate), loudness, total);
+        return new SpeechClip(AudioFiles.ToWav(padded), TimeSpan.FromSeconds((double)(from - lead) / rate));
     }
 
     public async IAsyncEnumerable<TranscriptSegment> TranscribeAsync(Stream wav, [EnumeratorCancellation] CancellationToken ct = default)

@@ -129,4 +129,30 @@ public static class ModelCatalog
         File.Move(partial, path, overwrite: true);
         return path;
     }
+
+    // Speaker recognition (WeSpeaker ResNet34, trained on VoxCeleb, CC BY 4.0): tells the user's voice from others'.
+    // Settable so tests don't download into the user's own models folder.
+    public static string SpeakerModelPath { get; set; } = Path.Combine(ModelsDirectory, "wespeaker_en_voxceleb_resnet34_LM.onnx");
+    private const string SpeakerModelUrl =
+        "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx";
+    private const string SpeakerModelSha256 = "CE2C5DB3FB2C438F1D58DE35577C951BC27EA0D41EF74968DE4A480A1A59E39B";
+
+    public static async Task<string> EnsureSpeakerModelAsync(Action<DownloadProgress>? progress = null, CancellationToken ct = default)
+    {
+        if (File.Exists(SpeakerModelPath))
+            return SpeakerModelPath;
+        Directory.CreateDirectory(Path.GetDirectoryName(SpeakerModelPath)!);
+        var download = SpeakerModelPath + ".download";
+        await Downloader.DownloadAsync(SpeakerModelUrl, download, progress, ct).ConfigureAwait(false);
+        string hash;
+        await using (var file = File.OpenRead(download))
+            hash = Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(file, ct).ConfigureAwait(false));
+        if (hash != SpeakerModelSha256)
+        {
+            File.Delete(download);
+            throw new IOException("The downloaded voice recognition model was damaged. Try again.");
+        }
+        File.Move(download, SpeakerModelPath, overwrite: true);
+        return SpeakerModelPath;
+    }
 }

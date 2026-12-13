@@ -26,10 +26,11 @@ public sealed class MainViewModel : ObservableObject
     private readonly Channel<Delivery> _deliveries = Channel.CreateUnbounded<Delivery>(new() { SingleReader = true });
     private WhisperEngine? _engine;
     private LiveTranscriber? _transcriber;
-    // How loud the user's voice usually is on the chosen microphone, so far quieter sounds aren't taken for speech.
-    private readonly VoiceLevel _voiceLevel = new();
-    private string? _voiceLevelMicrophone;
-    private Dictionary<string, List<double>> _voiceLevels = [];
+    // "Only my voice": the user's voice as learned from their recordings, kept until they record more.
+    private readonly SemaphoreSlim _voicePrintGate = new(1);
+    private VoicePrint? _voicePrint;
+    private List<string> _voicePrintFiles = [];
+    private bool _onlyMyVoice;
     private DateTime _sessionStart;
     private CancellationTokenSource? _pickCancellation;
     private readonly DispatcherTimer _undoTimer = new() { Interval = TimeSpan.FromSeconds(8) };
@@ -56,7 +57,7 @@ public sealed class MainViewModel : ObservableObject
         _reviewActions = new ReviewActions(StartReview, SaveReview, CancelReview);
         var state = StateStore.Load();
         _selectedMicrophone = Microphones.Contains(state.Microphone) ? state.Microphone : Microphones.FirstOrDefault();
-        _voiceLevels = state.VoiceLevels ?? [];
+        _onlyMyVoice = state.OnlyMyVoice;
         RefreshModels();
         _selectedModel = Models.Contains(state.Model) ? state.Model : "turbo";
         _selectedLanguage = Languages.FirstOrDefault(l => l.Code == state.TranscriptionLanguage)
@@ -365,6 +366,80 @@ public sealed class MainViewModel : ObservableObject
         _startProblemDetails = details;
     }
 
+    // Only what sounds like the user's own recordings is written; games, videos, songs and other people are ignored.
+    // Can be switched while listening, e.g. when a friend wants to talk too.
+    public bool OnlyMyVoice
+    {
+        get => _onlyMyVoice;
+        set
+        {
+            if (!SetProperty(ref _onlyMyVoice, value))
+                return;
+            SaveState();
+            _ = ApplyOnlyMyVoiceAsync();
+        }
+    }
+
+    private async Task ApplyOnlyMyVoiceAsync()
+    {
+        if (!OnlyMyVoice)
+        {
+            if (_transcriber is { } hearing)
+                hearing.OnlyVoice = null;
+            StatusText = "Writing everyone's voice.";
+            return;
+        }
+        try
+        {
+            var voice = await LoadVoicePrintAsync();
+            if (!OnlyMyVoice)
+                return;   // switched off again while the voice was being learned
+            if (_transcriber is { } hearing)
+                hearing.OnlyVoice = voice;
+            StatusText = "Writing only your voice. Anyone else is ignored.";
+        }
+        catch (Exception ex)
+        {
+            OnlyMyVoice = false;
+            ReportStartProblem($"Couldn't turn on Only my voice: {ex.Message}", ErrorLog.Write("Couldn't turn on Only my voice", ex));
+        }
+    }
+
+    // Downloads the speaker recognition model the first time, then learns the user's voice from the sentences they
+    // read in Voice training. Runs one at a time: the switch and Start listening can both ask for it.
+    private async Task<VoicePrint> LoadVoicePrintAsync()
+    {
+        await _voicePrintGate.WaitAsync();
+        try
+        {
+            var files = VoiceDataset.ReadAloudFiles();
+            if (files.Count < VoicePrint.MinRecordings)
+                throw new InvalidOperationException($"WalkTalk doesn't know your voice yet. Open Voice training and read at least {VoicePrint.MinRecordings} sentences aloud " +
+                    $"(you have {files.Count}). You don't need to train a model.");
+            if (_voicePrint is not null && files.SequenceEqual(_voicePrintFiles))
+                return _voicePrint;
+            var model = await ModelCatalog.EnsureSpeakerModelAsync(progress =>
+                Post(() => StatusText = $"Downloading voice recognition (one time only)… {progress}"));
+            Post(() => StatusText = "Learning your voice from your recordings…");
+            var learned = await VoicePrint.CreateAsync(model, files);
+            if (_transcriber is null)
+                _voicePrint?.Dispose();
+            _voicePrintFiles = files;
+            return _voicePrint = learned;
+        }
+        finally
+        {
+            _voicePrintGate.Release();
+        }
+    }
+
+    // For the log: how much each stretch of speech sounded like the user, never what was said.
+    private static string DescribeVoice(VoiceMatch match) =>
+        string.Create(System.Globalization.CultureInfo.InvariantCulture, $"Heard {match.Heard.TotalSeconds:0.0} s of voice, score {match.Score:0.00}: ") +
+        (!match.IsUser ? "ignored, not your voice"
+            : match.Heard - match.Kept < TimeSpan.FromSeconds(0.1) ? "kept"
+            : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"kept {match.Kept.TotalSeconds:0.0} s, the rest wasn't your voice"));
+
     public bool CanChangeSettings => !IsListening && !IsLoading;
 
     public string StartButtonText => IsLoading ? "Loading…" : IsListening ? "Stop" : "Start listening";
@@ -425,12 +500,20 @@ public sealed class MainViewModel : ObservableObject
                     message => Post(() => StatusText = message));
             }
 
-            if (_voiceLevelMicrophone != SelectedMicrophone)
-            {
-                _voiceLevel.Restore(SelectedMicrophone is { } mic ? _voiceLevels.GetValueOrDefault(mic) : null);
-                _voiceLevelMicrophone = SelectedMicrophone;
-            }
-            var transcriber = new LiveTranscriber(_engine, _voiceLevel);
+            // Trouble with recognising the user's voice must not keep them from dictating: it is reported, and everyone is heard.
+            string? voiceProblem = null;
+            VoicePrint? onlyVoice = null;
+            if (OnlyMyVoice)
+                try
+                {
+                    onlyVoice = await LoadVoicePrintAsync();
+                }
+                catch (Exception ex)
+                {
+                    voiceProblem = ex.Message;
+                    _startProblemDetails = ErrorLog.Write("Couldn't use Only my voice", ex);
+                }
+            var transcriber = new LiveTranscriber(_engine) { OnlyVoice = onlyVoice };
             // With the voice model, the audio of each sentence is kept for a while, so a transcript the
             // user corrects can be learned from. It needs a voice model that can be updated, used in the
             // language it was trained for.
@@ -443,11 +526,7 @@ public sealed class MainViewModel : ObservableObject
             transcriber.SpeakingChanged += speaking => Post(() => IsSpeaking = speaking);
             transcriber.BusyChanged += busy => Post(() => IsBusy = busy);
             transcriber.Transcribed += segment => Post(() => OnTranscribed(segment));
-            // How loud each sentence was compared with the user's voice, and whether it was kept: never its words.
-            transcriber.Judged += (text, share, why) => ErrorLog.Note(
-                $"Heard a {text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length}-word sentence " +
-                (share is { } s ? $"at {s:0.00}x your usual voice" : $"(still learning your voice level, {_voiceLevel.Count} of {VoiceLevel.Needed})") +
-                (why is null ? ": kept" : $": ignored, {why}"));
+            transcriber.VoiceChecked += match => ErrorLog.Note(DescribeVoice(match));
             transcriber.TranscriptionFailed += ex =>
             {
                 ErrorLog.Write("Couldn't transcribe a sentence", ex);
@@ -463,7 +542,7 @@ public sealed class MainViewModel : ObservableObject
             transcriber.StartMicrophone(deviceNumber);
             _transcriber = transcriber;
             IsListening = true;
-            StartProblem = "";
+            StartProblem = voiceProblem is null ? "" : $"Only my voice isn't working, so everyone is being heard: {voiceProblem}";
             _streams.Clear();
             _streamTimer.Start();
             _ = CheckStreamAsync();
@@ -552,11 +631,6 @@ public sealed class MainViewModel : ObservableObject
 
         StatusText = "Finishing the last sentence…";
         await transcriber.DisposeAsync();
-        if (_voiceLevelMicrophone is { } levelMic && _voiceLevel.Count > 0)
-        {
-            _voiceLevels[levelMic] = _voiceLevel.Snapshot();
-            SaveState();
-        }
 
         // Free the graphics card's memory for other apps (games...) while not listening.
         // The next Start loads the model again, which takes a few seconds.
@@ -587,6 +661,8 @@ public sealed class MainViewModel : ObservableObject
         if (_engine is not null)
             await _engine.DisposeAsync();
         _engine = null;
+        _voicePrint?.Dispose();
+        _voicePrint = null;
         ReadAloud.Dispose();
         VrChat.Dispose();
         _streamTimer.Stop();
@@ -965,7 +1041,7 @@ public sealed class MainViewModel : ObservableObject
             Twitch.WriteTo(state);
             Kick.WriteTo(state);
             Funny.WriteTo(state);
-            state.VoiceLevels = _voiceLevels;
+            state.OnlyMyVoice = OnlyMyVoice;
             Obs.WriteTo(state);
             VoiceTraining.WriteTo(state);
             ReadAloud.WriteTo(state);

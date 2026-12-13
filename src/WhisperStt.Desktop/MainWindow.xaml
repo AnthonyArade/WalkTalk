@@ -327,7 +327,14 @@
 
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                 <StackPanel Margin="0,0,12,0">
-                    <TextBlock Text="Microphone" Style="{StaticResource LabelText}" />
+                    <Grid>
+                        <TextBlock Text="Microphone" Style="{StaticResource LabelText}" />
+                        <!-- Only the user's own voice is written; can be switched while listening. Taller than the label, so it
+                             reaches out of the row instead of pushing the list below it down. -->
+                        <CheckBox Style="{StaticResource ChipToggle}" IsChecked="{Binding OnlyMyVoice}" Content="Only my voice"
+                                  HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,-8,0,-4"
+                                  ToolTip="Writes only what you say and ignores games, videos, music and other people. WalkTalk knows your voice from the sentences you read in Voice training. Turn it off when someone else wants to talk too." />
+                    </Grid>
                     <ComboBox Width="190" ItemsSource="{Binding Microphones}" SelectedItem="{Binding SelectedMicrophone}"
                               IsEnabled="{Binding CanChangeSettings}" />
                 </StackPanel>

@@ -9,7 +9,8 @@ WalkTalk can also learn your voice: read a set of sentences aloud and it retrain
 ## Features
 
 - **Live dictation.** Each sentence is written out as soon as you pause, into every field you switched on.
-- **No phantom phrases.** Whisper tends to "hear" video sign-offs in breathing, typing or quiet: "Thank you.", "Thanks for watching!", "Bye.", "Merci d'avoir regardé"... WalkTalk only passes on audio where the Silero voice detector hears a voice, and learns how loud your own voice usually is: a sound far quieter than that (a breath, a mouth noise, a game or a friend talking in the background) is ignored rather than written out. It also drops a sentence that is nothing but one of these phrases when Whisper wasn't sure of it (a "thank you" you say clearly still goes through). The list covers English, French, Spanish, Portuguese, Italian, German and Dutch. Subtitle credits ("Subtitles by the Amara.org community") and sound captions ("[Music]") are removed too, and when Whisper gets stuck repeating a word or sentence, the repeats are cut back to five (a runaway loop like "Zzzzzz…" is dropped).
+- **No phantom phrases.** Whisper tends to "hear" video sign-offs in breathing, typing or quiet: "Thank you.", "Thanks for watching!", "Bye.", "Merci d'avoir regardé"... WalkTalk only passes on audio where the Silero voice detector hears a voice, and drops a sentence that is nothing but one of these phrases when Whisper wasn't sure of it (a "thank you" you say clearly still goes through). The list covers English, French, Spanish, Portuguese, Italian, German and Dutch. Subtitle credits ("Subtitles by the Amara.org community") and sound captions ("[Music]") are removed too, and when Whisper gets stuck repeating a word or sentence, the repeats are cut back to five (a runaway loop like "Zzzzzz…" is dropped).
+- **Only my voice.** A switch above the microphone list that makes WalkTalk write only what *you* say. A speaker recognition model compares each sentence with the ones you read in Voice training, and ignores videos, games and other people, even when they are as loud as you. It needs at least 5 sentences read aloud (no training, so any PC will do). Switch it off, even while listening, when a friend wants to talk too.
 - **Any app.** Click "Add field", then click a text box in any app. WalkTalk remembers it and writes there, optionally pressing Enter after each sentence.
 - **VRChat chatbox.** Sends each sentence to VRChat through OSC (127.0.0.1:9000), with the typing bubble while you speak.
 - **Twitch chat.** Connect your Twitch account (OAuth, in your browser) and each sentence is posted in the channel of your choice. The sign-in is stored encrypted for your Windows account only. With an OBS text template on, "I'm streaming" stops listening by itself when your stream ends.
@@ -63,6 +64,7 @@ Everything the app needs is in the installer. These larger parts download the fi
 |---|---|---|
 | Speech model (turbo) | first Start listening | about 1.6 GB |
 | Text-to-speech voices | first time TTS is turned on | 334 MB |
+| Voice recognition | first time Only my voice is turned on | 25 MB |
 | Training tools (a private Python with PyTorch) | first voice training | about 5 GB |
 
 Models, settings and recordings are kept in `%LOCALAPPDATA%\WhisperStt`. Uninstalling asks whether to delete them.
@@ -148,15 +150,16 @@ The test tools never touch your real settings or recordings: they work on folder
 - [Whisper.net](https://github.com/sandrohanea/whisper.net) (whisper.cpp) with the Vulkan runtime, and the Silero voice detector
 - [NAudio](https://github.com/naudio/NAudio) for the microphone
 - [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) with [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) for text-to-speech
+- [WeSpeaker](https://github.com/wenet-e2e/wespeaker)'s ResNet34 speaker recognition model, trained on [VoxCeleb](https://mm.kaist.ac.kr/datasets/voxceleb/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), for Only my voice
 - [PyTorch](https://pytorch.org) and [openai-whisper](https://github.com/openai/whisper) for voice training
 
 ## Privacy
 
 This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
 
-- Speech recognition, text-to-speech and voice training run entirely on your PC. No audio ever leaves it.
+- Speech recognition, voice recognition, text-to-speech and voice training run entirely on your PC. No audio ever leaves it.
 - The text of a sentence is sent only to the destinations you switch on: Twitch chat (to Twitch, once you connect your account), Kick chat (to Kick, likewise), VRChat (to the game on your own PC) and the OBS overlay (served on your own PC only).
-- The other connections are downloads you start: the speech model (from Hugging Face, through Whisper.net), the text-to-speech voices (from GitHub), the voice-training tools (from nuget.org and pytorch.org), and Google Fonts when you search for or install one (from fonts.google.com).
+- The other connections are downloads you start: the speech model (from Hugging Face, through Whisper.net), the text-to-speech voices and the voice recognition model (from GitHub), the voice-training tools (from nuget.org and pytorch.org), and Google Fonts when you search for or install one (from fonts.google.com).
 
 ## Code signing policy
 
@@ -177,7 +180,8 @@ Releases are built from this repository by [GitHub Actions](.github/workflows/bu
 - Voice training needs an NVIDIA graphics card.
 - Releases are not code-signed yet (see [Code signing policy](#code-signing-policy)), so SmartScreen or Smart App Control may warn about or block them.
 - A voice command only works when said on its own: pause briefly before and after it.
-- WalkTalk learns your usual loudness from your first two clear sentences on a microphone and remembers it, so the quiet-sound check only begins after that the very first time. Speaking far more softly than usual (under about a third of your normal level) may be ignored, and a phantom phrase like "Thank you" needs at least 40% of it. Sentences Whisper invents in the middle of real speech can still get through.
+- **Only my voice** can miss a very short word (under half a second), and loses part of what you say while someone as loud as you talks over you. A voice very close to yours may get through.
+- Sentences Whisper invents in the middle of real speech can still get through.
 
 ### Building with Kick
 

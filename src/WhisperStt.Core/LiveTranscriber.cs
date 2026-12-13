@@ -15,11 +15,9 @@ public sealed class LiveTranscriber : IAsyncDisposable
     private int _pending;
     private bool _stopRequested;
 
-    // voiceLevel: the user's usual loudness, kept by the app across listening sessions on the same microphone.
-    public LiveTranscriber(WhisperEngine engine, VoiceLevel? voiceLevel = null)
+    public LiveTranscriber(WhisperEngine engine)
     {
         _engine = engine;
-        VoiceLevel = voiceLevel ?? new VoiceLevel();
         _detector = new SpeechDetector();
         _detector.LevelChanged += level => LevelChanged?.Invoke(level);
         _detector.SpeakingChanged += speaking => SpeakingChanged?.Invoke(speaking);
@@ -41,11 +39,10 @@ public sealed class LiveTranscriber : IAsyncDisposable
     public event Action<TranscriptSegment>? Transcribed;  // times are relative to the start of capture
     public event Action<Exception>? TranscriptionFailed;
     public event Action<Exception>? MicrophoneFailed;
-    // Each clip Whisper wrote something for: its text, how loud it was compared with the user's usual voice (null while
-    // still learning) and why it was dropped (null when kept).
-    public event Action<string, double?, string?>? Judged;
+    public event Action<VoiceMatch>? VoiceChecked;        // what OnlyVoice made of each clip with a voice in it
 
-    public VoiceLevel VoiceLevel { get; }
+    // When set, only what this voice says is transcribed: games, videos, songs and other people are ignored.
+    public VoicePrint? OnlyVoice { get; set; }
 
     // While true the microphone is ignored, e.g. while text-to-speech plays through speakers.
     public bool Muted { get; set; }
@@ -84,27 +81,26 @@ public sealed class LiveTranscriber : IAsyncDisposable
         {
             try
             {
-                // Loudness alone also catches clicks and noise; only send what Silero confirms is a voice.
-                using var speech = _engine.ExtractSpeech(segment.Wav);
-                if (speech is null)
-                    continue;
-                var offset = segment.Offset + speech.Offset;
-                var clip = KeepAudio ? new SpokenClip(speech.Wav.ToArray()) : null;
-                var said = new List<TranscriptSegment>();
-                await foreach (var s in _engine.TranscribeAsync(speech.Wav).ConfigureAwait(false))
-                    said.Add(s);
-                if (said.Count == 0)
-                    continue;
+                // Loudness alone also catches clicks and noise; only send what Silero confirms is a voice,
+                // and only the user's own voice when asked to.
+                IReadOnlyList<SpeechClip> clips;
+                if (OnlyVoice is { } user)
+                {
+                    clips = _engine.ExtractSpeechOf(user, segment.Wav, out var match);
+                    if (match is not null)
+                        VoiceChecked?.Invoke(match);
+                }
+                else
+                    clips = _engine.ExtractSpeech(segment.Wav) is { } all ? [all] : [];
 
-                // Far quieter than the user's voice: a breath, a mouth noise or someone in the background.
-                var text = string.Join(' ', said.Select(s => s.Text));
-                var why = VoiceLevel.Reject(text, speech.Loudness);
-                Judged?.Invoke(text, VoiceLevel.ShareOf(speech.Loudness), why);
-                if (why is not null)
-                    continue;
-                VoiceLevel.Learn(speech.Loudness, speech.Speech, said.Average(s => s.Probability));
-                foreach (var s in said)
-                    Transcribed?.Invoke(s with { Start = s.Start + offset, End = s.End + offset, Clip = clip });
+                foreach (var speech in clips)
+                    using (speech)
+                    {
+                        var offset = segment.Offset + speech.Offset;
+                        var clip = KeepAudio ? new SpokenClip(speech.Wav.ToArray()) : null;
+                        await foreach (var s in _engine.TranscribeAsync(speech.Wav).ConfigureAwait(false))
+                            Transcribed?.Invoke(s with { Start = s.Start + offset, End = s.End + offset, Clip = clip });
+                    }
             }
             catch (Exception ex)
             {

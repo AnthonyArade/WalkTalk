@@ -61,6 +61,15 @@ public sealed class VoiceDataset
         return new VoiceDataset(language, directory, recordings);
     }
 
+    // The sentences the user read aloud, in every language, oldest first: samples of their voice. Corrected sentences
+    // from dictation are left out, since someone else may be heard in those.
+    public static List<string> ReadAloudFiles() => !Directory.Exists(Root) ? [] :
+        Directory.GetDirectories(Root)
+            .Select(directory => Open(Path.GetFileName(directory)))
+            .SelectMany(data => data.Recordings.Where(r => !r.Corrected).Select(data.PathOf))
+            .OrderBy(File.GetLastWriteTimeUtc)
+            .ToList();
+
     public bool Has(string text) => _recordings.Any(r => r.Text == text);
 
     public string PathOf(VoiceRecording recording) => Path.Combine(_directory, recording.File);

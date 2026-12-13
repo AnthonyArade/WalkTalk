@@ -22,6 +22,8 @@ using WhisperStt.Desktop.ViewModels;
 //   train      a full training (about 10 min)
 //   worc       says the hardest sentence again, reviews it and teaches it (needs a "…orcestershire…" recording)
 //   readme     takes the README's screenshots (dark theme, example words)
+//   myvoice    "Only my voice": the switch, the download, and speech of the user and of others (args[4]: a folder with
+//              WAV files of other voices) sent through the live path in place of the microphone
 //   censor     "Censor slurs" in the word replacements: the words, the innocent phrases, languages, saving, the dialog
 //   import     imports a Curses template (args[4]: the .cursestmp file), adds an avatar and plays it in the preview
 public static class Program
@@ -46,6 +48,7 @@ public static class Program
         KickApi.ApiBase = "http://127.0.0.1:9/kick/public/v1";
         VoiceDataset.Root = Path.Combine(sandbox, "voice");
         PersonalModel.Directory = Path.Combine(sandbox, "models");
+        ModelCatalog.SpeakerModelPath = Path.Combine(sandbox, "models", "speaker.onnx");
         WhisperStt.Core.Obs.GoogleFonts.Directory = Path.Combine(sandbox, "fonts");
         WhisperStt.Core.Obs.OverlayImages.Directory = Path.Combine(sandbox, "overlay-images");
         ObsViewModel.PreviewDataFolder = Path.Combine(sandbox, "webview");
@@ -363,6 +366,99 @@ public static class Program
                     Console.WriteLine($"font file served: {served.StatusCode} {served.Content.Headers.ContentType} {served.Content.Headers.ContentLength} bytes");
                     host.Close();
                     obsVm.IsOpen = false;
+                    window.Closed += (_, _) => app.Shutdown();
+                    window.Close();
+                    return;
+                }
+                if (args.Length > 3 && args[3] == "myvoice")
+                {
+                    async Task Until(Func<bool> done, int seconds = 120) { for (int i = 0; i < seconds * 10 && !done(); i++) await Task.Delay(100); }
+                    string LogTail(int n) => !File.Exists(ErrorLog.FilePath) ? "(no log)" : string.Join("\n", File.ReadAllLines(ErrorLog.FilePath).Where(l => l.Contains("Heard ")).TakeLast(n).Select(l => "      log: " + l));
+                    var realRoot = VoiceDataset.Root;
+                    var files = VoiceDataset.ReadAloudFiles();
+                    var mine = files.Take(files.Count - 20).Select(f => AudioFiles.ReadSamples(File.ReadAllBytes(f))).ToList();   // not the ones it learns from
+                    var others = Directory.GetFiles(args[4], "*.wav").Select(f => AudioFiles.ReadSamples(AudioFiles.LoadAsWhisperWav(f).ToArray())).ToList();
+                    Console.WriteLine($"{files.Count} read-aloud recordings, {others.Count} clips of other voices, switch starts {vm.OnlyMyVoice}");
+
+                    // ---- no recordings yet: the switch says what to do and goes back off
+                    VoiceDataset.Root = Path.Combine(sandbox, "no-voice");
+                    vm.OnlyMyVoice = true;
+                    await Until(() => vm.HasStartProblem, 10);
+                    Console.WriteLine($"no recordings -> switch {vm.OnlyMyVoice}, \"{vm.StartProblem}\"");
+                    Shot("v1-no-recordings.png");
+                    vm.DismissStartProblemCommand.Execute(null);
+
+                    // ---- first use: downloads the model, learns the voice
+                    VoiceDataset.Root = realRoot;
+                    var had = File.Exists(ModelCatalog.SpeakerModelPath);
+                    var said = new List<string>();
+                    vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(MainViewModel.StatusText)) said.Add(vm.StatusText); };
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    vm.OnlyMyVoice = true;
+                    await Until(() => vm.StatusText.StartsWith("Writing only") || vm.HasStartProblem);
+                    Console.WriteLine($"first use (model already there: {had}) -> switch {vm.OnlyMyVoice} after {clock.Elapsed.TotalSeconds:0.0} s, problem \"{vm.StartProblem}\"");
+                    foreach (var t in said.Where((_, i) => i == 0 || i >= said.Count - 3 || i == said.Count / 2)) Console.WriteLine($"   status: {t}");
+                    Console.WriteLine($"   saved: {File.ReadAllText(StateStore.FilePath).Split('\n').FirstOrDefault(l => l.Contains("OnlyMyVoice"))?.Trim()}");
+                    Shot("v2-on.png");
+
+                    // ---- listening, with the sound coming from files instead of the microphone
+                    vm.SelectedModel = "turbo";
+                    async Task<LiveTranscriber> Start()
+                    {
+                        vm.ToggleListeningCommand.Execute(null);
+                        await Task.Delay(200);
+                        await Until(() => !vm.IsLoading);
+                        var live = (LiveTranscriber)typeof(MainViewModel).GetField("_transcriber", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(vm)!;
+                        var mic = (MicCapture)typeof(LiveTranscriber).GetField("_microphone", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(live)!;
+                        await Task.Run(mic.Stop);
+                        Console.WriteLine($"listening {vm.IsListening}, problem \"{vm.StartProblem}\", filter on {live.OnlyVoice is not null}");
+                        return live;
+                    }
+                    async Task Play(LiveTranscriber live, string what, params float[][] parts)
+                    {
+                        vm.Transcript.Clear();
+                        var before = File.ReadAllLines(ErrorLog.FilePath).Count(l => l.Contains("Heard "));
+                        var all = parts.SelectMany(p => p).Concat(new float[16000]).Select(x => (short)Math.Clamp(x * 32767, short.MinValue, short.MaxValue)).ToArray();
+                        await Task.Run(() => { for (int i = 0; i < all.Length; i += 800) live.PushAudio(System.Runtime.InteropServices.MemoryMarshal.AsBytes(all.AsSpan(i, Math.Min(800, all.Length - i)))); });
+                        await Task.Delay(300);
+                        await Until(() => !vm.IsBusy, 60);
+                        await Task.Delay(300);
+                        Console.WriteLine($"   {what}: {(vm.Transcript.Count == 0 ? "(nothing written)" : string.Join(" / ", vm.Transcript.Select(l => l.Text)))}");
+                        var lines = File.ReadAllLines(ErrorLog.FilePath).Count(l => l.Contains("Heard ")) - before;
+                        if (lines > 0) Console.WriteLine(LogTail(lines));
+                    }
+                    float[] Same(float[] s, float[] like) { double R(float[] x) => Math.Sqrt(x.Average(v => (double)v * v)); var g = R(like) / R(s); return s.Select(v => (float)(v * g)).ToArray(); }
+                    var gap = new float[16000];
+                    var shortGap = new float[1600];
+                    File.AppendAllText(ErrorLog.FilePath, "");
+                    var t1 = await Start();
+                    await Play(t1, "me", mine[3]);
+                    await Play(t1, "someone else", others[2]);
+                    await Play(t1, "someone else, me, someone else, with pauses", others[5], gap, mine[8], gap, others[9]);
+                    await Play(t1, "me in the middle of a video that never stops", Same(others[12], mine[15]), shortGap, mine[15], shortGap, Same(others[20], mine[15]));
+                    Shot("v3-listening.png");
+                    Console.WriteLine("switched off while listening");
+                    vm.OnlyMyVoice = false;
+                    await Task.Delay(300);
+                    await Play(t1, "someone else", others[2]);
+                    Console.WriteLine("switched on while listening");
+                    vm.OnlyMyVoice = true;
+                    await Until(() => t1.OnlyVoice is not null, 20);
+                    await Play(t1, "someone else", others[2]);
+                    await Play(t1, "me", mine[20]);
+                    vm.ToggleListeningCommand.Execute(null);
+                    await Until(() => !vm.IsListening);
+
+                    // ---- the voice can't be learned when listening starts: it listens to everyone and says so
+                    VoiceDataset.Root = Path.Combine(sandbox, "no-voice");
+                    var t2 = await Start();
+                    await Play(t2, "me", mine[3]);
+                    Shot("v4-start-without.png");
+                    vm.ToggleListeningCommand.Execute(null);
+                    await Until(() => !vm.IsListening);
+                    window.Width = 900;
+                    await Task.Delay(600);
+                    Shot("v5-narrow.png");
                     window.Closed += (_, _) => app.Shutdown();
                     window.Close();
                     return;
