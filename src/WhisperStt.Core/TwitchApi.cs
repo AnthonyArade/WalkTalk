@@ -29,7 +29,7 @@ public static class TwitchApi
     public const int MaxMessageLength = 500;
 
     // WalkTalk's own application ID from dev.twitch.tv (client type "Public"). An ID is not a secret.
-    public const string BuiltInClientId = "nbbcsaxco6lx43wyb40ak65n6onfls";
+    public const string BuiltInClientId = "89rdfb84ra69uhb2e4hbmdmozo7bk8";
 
     // Settable so tests can talk to a stand-in instead of Twitch.
     public static string AuthBase { get; set; } = "https://id.twitch.tv/oauth2";
@@ -84,7 +84,7 @@ public static class TwitchApi
             ("grant_type", "refresh_token"), ("refresh_token", session.RefreshToken)).ConfigureAwait(false);
         var json = await ReadAsync(response, ct).ConfigureAwait(false);
         if (response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized)
-            throw new TwitchException("Your Twitch sign-in is no longer valid. Connect again.", signInLost: true);
+            throw new TwitchException($"Your Twitch sign-in is no longer valid. Connect again. Twitch said: {Message(json)}", signInLost: true);
         if (!response.IsSuccessStatusCode)
             throw new TwitchException($"Twitch couldn't renew the sign-in: {Message(json)}");
         return await SessionFromAsync(json, ct).ConfigureAwait(false);

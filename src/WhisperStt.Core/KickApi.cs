@@ -74,7 +74,7 @@ public static class KickApi
             ("refresh_token", session.RefreshToken), ("client_id", ClientId), ("client_secret", ClientSecret)).ConfigureAwait(false);
         var json = await ReadAsync(response, ct).ConfigureAwait(false);
         if (response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized)
-            throw new KickException("Your Kick sign-in is no longer valid. Connect again.", signInLost: true);
+            throw new KickException($"Your Kick sign-in is no longer valid. Connect again. Kick said: {Message(json)}", signInLost: true);
         if (!response.IsSuccessStatusCode)
             throw new KickException($"Kick couldn't renew the sign-in: {Message(json)}");
         return await SessionFromAsync(json, session, ct).ConfigureAwait(false);
