@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using System.Windows.Input;
+using System.Windows.Threading;
 using WhisperStt.Core;
 using WhisperStt.Desktop.Mvvm;
 using WhisperStt.Desktop.Services;
@@ -22,6 +23,11 @@ public sealed class KickViewModel : ObservableObject, IStreamWatcher
     private readonly Action _changed;
     private readonly Action<Action> _post;
     private KickSession? _session;
+    // A renewal already under way is shared by everyone who needs a fresh sign-in, as a renewal key may work only once.
+    private readonly Lock _renewGate = new();
+    private Task<KickSession>? _renewing;
+    // Renewing daily keeps the renewal key in use, so the sign-in doesn't expire while WalkTalk is used.
+    private readonly DispatcherTimer _keepAlive = new() { Interval = TimeSpan.FromHours(1) };
     private CancellationTokenSource? _connecting;
     private Task _sending = Task.CompletedTask;   // messages go out one at a time, in the order spoken
     private (string Channel, long Id)? _channelId;
@@ -49,6 +55,10 @@ public sealed class KickViewModel : ObservableObject, IStreamWatcher
         OpenPageCommand = new RelayCommand(() => Open(_signInUrl));
         DisconnectCommand = new RelayCommand(Disconnect);
         TestCommand = new RelayCommand(() => Deliver(null, MainViewModel.TestText, null));
+
+        _keepAlive.Tick += (_, _) => _ = KeepAliveAsync();
+        _keepAlive.Start();
+        _ = KeepAliveAsync();
     }
 
     public ICommand ConnectCommand { get; }
@@ -410,12 +420,6 @@ public sealed class KickViewModel : ObservableObject, IStreamWatcher
             };
             _post(() =>
             {
-                if (ex is KickException { SignInLost: true })
-                {
-                    _session = null;
-                    KickTokenStore.Clear();
-                    State = TwitchState.Disconnected;
-                }
                 Report(TargetStatus.Failed, message);
                 if (delivery is not null)
                 {
@@ -442,12 +446,72 @@ public sealed class KickViewModel : ObservableObject, IStreamWatcher
         }
     }
 
-    private async Task<KickSession> RenewAsync(KickSession session)
+    // A fresh sign-in. When several parts of WalkTalk need one at the same moment (a sentence, the stream check, the
+    // rewards), they share a single renewal; a part still holding a sign-in that was already renewed gets the new one.
+    // (Compared by access token: Kick may hand back the same renewal key.)
+    private Task<KickSession> RenewAsync(KickSession used)
     {
-        var renewed = await KickApi.RefreshAsync(session);
-        _session = renewed;
-        KickTokenStore.Save(renewed);
-        return renewed;
+        lock (_renewGate)
+        {
+            if (_session is { } current && current.AccessToken != used.AccessToken)
+                return Task.FromResult(current);
+            return _renewing ??= RenewOnceAsync(used);
+        }
+    }
+
+    private async Task<KickSession> RenewOnceAsync(KickSession used)
+    {
+        try
+        {
+            var renewed = await KickApi.RefreshAsync(used);
+            lock (_renewGate)
+            {
+                // Disconnected (or connected again) while this was under way: that choice stands.
+                if (_session?.AccessToken != used.AccessToken)
+                    throw new KickException("Not connected to Kick.");
+                _session = renewed;
+            }
+            KickTokenStore.Save(renewed);
+            return renewed;
+        }
+        catch (KickException ex) when (ex.SignInLost)
+        {
+            // Kick really refused the renewal key (revoked, or expired): only then is the user asked to connect again.
+            lock (_renewGate)
+                if (_session?.AccessToken == used.AccessToken)
+                    _session = null;
+            ErrorLog.Write($"Kick sign-in lost, Kick refused to renew it ({ex.Message})");
+            _post(() =>
+            {
+                if (_session is not null)
+                    return;
+                _channelId = null;
+                KickTokenStore.Clear();
+                State = TwitchState.Disconnected;
+                Report(TargetStatus.Failed, "Your Kick sign-in expired or was revoked. Press Connect to sign in again.");
+            });
+            throw;
+        }
+        finally
+        {
+            lock (_renewGate)
+                _renewing = null;
+        }
+    }
+
+    // Renews a sign-in more than a day old, when WalkTalk starts and then every hour it stays open. A failure to reach
+    // Kick is tried again the next hour.
+    private async Task KeepAliveAsync()
+    {
+        if (_session is not { } session || session.ExpiresAt > DateTime.UtcNow.AddHours(-20) || !KickApi.IsAvailable)
+            return;
+        try
+        {
+            await RenewAsync(session);
+        }
+        catch (Exception ex) when (ex is KickException or HttpRequestException or TaskCanceledException or IOException)
+        {
+        }
     }
 
     private async Task<long> ChannelIdAsync(KickSession session)
@@ -470,6 +534,7 @@ public sealed class KickViewModel : ObservableObject, IStreamWatcher
 
     public void Shutdown()
     {
+        _keepAlive.Stop();
         _connecting?.Cancel();
         _polling?.Cancel();
         _polling = null;

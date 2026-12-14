@@ -24,6 +24,7 @@ using WhisperStt.Desktop.ViewModels;
 //   readme     takes the README's screenshots (dark theme, example words)
 //   twitchrenew  the Twitch sign-in: renewed by itself, renewed once when several parts of WalkTalk need it at the
 //              same moment (Twitch's renewal keys work once), and only lost when Twitch really refuses it
+//   kickrenew  the same for the Kick sign-in
 //   myvoice    "Only my voice": the switch, the download, and speech of the user and of others (args[4]: a folder with
 //              WAV files of other voices) sent through the live path in place of the microphone
 //   censor     "Censor slurs" in the word replacements: the words, the innocent phrases, languages, saving, the dialog
@@ -154,6 +155,70 @@ public static class Program
                         }
                         else
                             reply = "{\"data\":[]}";
+                        var bytes = System.Text.Encoding.UTF8.GetBytes(reply);
+                        context.Response.StatusCode = status;
+                        context.Response.ContentType = "application/json";
+                        await context.Response.OutputStream.WriteAsync(bytes);
+                        context.Response.Close();
+                    });
+                }
+            });
+        }
+        // The Kick sign-in check: a stand-in for Kick that, like Twitch, accepts each renewal key only once.
+        var kickRenewCheck = args.Length > 3 && args[3] == "kickrenew";
+        var k_validRefresh = new HashSet<string> { "r0" };
+        var k_validAccess = new HashSet<string>();
+        int k_renewals = 0, k_refused = 0, k_posted = 0, k_renewNumber = 0;
+        if (kickRenewCheck)
+        {
+            KickTokenStore.Save(new KickSession("a0", "r0", DateTime.UtcNow.AddHours(-30), 4242, "tester"));
+            KickApi.ClientId = "test-id";
+            KickApi.ClientSecret = "test-secret";
+            KickApi.AuthBase = "http://127.0.0.1:9161";
+            KickApi.ApiBase = "http://127.0.0.1:9161/public/v1";
+            var fake = new HttpListener();
+            fake.Prefixes.Add("http://127.0.0.1:9161/");
+            fake.Start();
+            _ = Task.Run(async () =>
+            {
+                while (fake.IsListening)
+                {
+                    var context = await fake.GetContextAsync();
+                    _ = Task.Run(async () =>
+                    {
+                        var request = context.Request;
+                        var path = request.Url!.AbsolutePath;
+                        var body = await new StreamReader(request.InputStream).ReadToEndAsync();
+                        var form = System.Web.HttpUtility.ParseQueryString(body);
+                        var token = (request.Headers["Authorization"] ?? "").Split(' ').Last();
+                        int status = 200;
+                        string reply;
+                        if (path == "/oauth/token" && form["grant_type"] == "refresh_token")
+                        {
+                            bool ok;
+                            string n = "";
+                            lock (k_validRefresh)
+                            {
+                                ok = k_validRefresh.Remove(form["refresh_token"] ?? "");
+                                if (ok) { n = (++k_renewNumber).ToString(); k_validRefresh.Add("r" + n); k_validAccess.Add("a" + n); k_renewals++; }
+                                else k_refused++;
+                            }
+                            await Task.Delay(300);   // the network: another part of WalkTalk can ask meanwhile
+                            if (ok) reply = $"{{\"access_token\":\"a{n}\",\"refresh_token\":\"r{n}\",\"expires_in\":14400}}";
+                            else { status = 400; reply = "{\"status\":400,\"message\":\"Invalid refresh token\"}"; }
+                        }
+                                                else if (!k_validAccess.Contains(token))
+                        {
+                            status = 401;
+                            reply = "{\"message\":\"Invalid OAuth token\"}";
+                        }
+                        else if (path == "/public/v1/chat")
+                        {
+                            Interlocked.Increment(ref k_posted);
+                            reply = "{\"data\":{\"is_sent\":true}}";
+                        }
+                        else
+                            reply = "{\"data\":[{\"broadcaster_user_id\":4242,\"slug\":\"tester\",\"stream\":{\"is_live\":false}}]}";
                         var bytes = System.Text.Encoding.UTF8.GetBytes(reply);
                         context.Response.StatusCode = status;
                         context.Response.ContentType = "application/json";
@@ -364,6 +429,45 @@ public static class Program
                     }
                     var log = File.Exists(ErrorLog.FilePath) ? File.ReadAllLines(ErrorLog.FilePath).Where(l => l.Contains("Twitch")).ToList() : [];
                     Console.WriteLine($"log: {(log.Count == 0 ? "(nothing about Twitch)" : string.Join(" | ", log))}");
+                    window.Closed += (_, _) => app.Shutdown();
+                    window.Close();
+                    return;
+                }
+                if (kickRenewCheck)
+                {
+                    var tw = vm.Kick;
+                    async Task Until(Func<bool> done, int seconds = 10) { for (int i = 0; i < seconds * 10 && !done(); i++) await Task.Delay(100); }
+                    await Task.Delay(1500);
+                    Console.WriteLine($"started with a sign-in last renewed 30 h ago -> renewed by itself {k_renewals} time(s), {tw.State}");
+                    for (int round = 1; round <= 4; round++)
+                    {
+                        lock (k_validRefresh) k_validAccess.Clear();   // Twitch refuses the current access pass
+                        var start = (k_renewals, k_refused, k_posted);
+                        var live = tw.IsLiveAsync();            // the stream check...
+                        tw.TestCommand.Execute(null);           // ...and a sentence, at the same moment
+                        tw.TestCommand.Execute(null);
+                        var (isLive, problem) = await live;
+                        await Until(() => k_posted - start.k_posted >= 2 || tw.State != TwitchState.Connected);
+                        await Task.Delay(500);
+                        Console.WriteLine($"round {round}: renewals {k_renewals - start.k_renewals}, refused {k_refused - start.k_refused}, sentences posted {k_posted - start.k_posted}/2, " +
+                            $"stream check {(isLive is null ? "failed: " + problem : "ok")} -> {tw.State} \"{tw.StatusText}\"");
+                        if (tw.State != TwitchState.Connected)
+                            break;
+                    }
+                    var kept = KickTokenStore.Load();
+                    Console.WriteLine($"saved sign-in: {(kept is null ? "none" : $"key {kept.RefreshToken}, valid at Kick {k_validRefresh.Contains(kept.RefreshToken)}")}");
+
+                    if (tw.State == TwitchState.Connected)
+                    {
+                        // Kick really took the sign-in back (password changed, app removed in Twitch's settings)
+                        lock (k_validRefresh) { k_validAccess.Clear(); k_validRefresh.Clear(); }
+                        tw.TestCommand.Execute(null);
+                        await Until(() => tw.State != TwitchState.Connected);
+                        await Task.Delay(300);
+                        Console.WriteLine($"sign-in revoked at Kick -> {tw.State} \"{tw.StatusText}\", saved sign-in left: {KickTokenStore.Load() is not null}");
+                    }
+                    var log = File.Exists(ErrorLog.FilePath) ? File.ReadAllLines(ErrorLog.FilePath).Where(l => l.Contains("Kick")).ToList() : [];
+                    Console.WriteLine($"log: {(log.Count == 0 ? "(nothing about Kick)" : string.Join(" | ", log))}");
                     window.Closed += (_, _) => app.Shutdown();
                     window.Close();
                     return;
