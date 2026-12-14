@@ -29,5 +29,18 @@ public partial class App : Application
         AppDomain.CurrentDomain.UnhandledException += (_, args) => ErrorLog.Write("Unexpected error (background)", args.ExceptionObject as Exception);
         System.Threading.Tasks.TaskScheduler.UnobservedTaskException += (_, args) => ErrorLog.Write("Unexpected error (task)", args.Exception);
         ThemeManager.Apply(ThemeManager.Parse(StateStore.Load().Theme));
+        // When WalkTalk started and closed, so a problem (a lost sign-in...) can be placed in time.
+        ErrorLog.Note($"WalkTalk {typeof(App).Assembly.GetName().Version} started");
+        SessionEnding += (_, args) =>
+        {
+            ErrorLog.Note(args.ReasonSessionEnding == ReasonSessionEnding.Shutdown ? "Windows is shutting down" : "Windows is signing out");
+            (MainWindow?.DataContext as ViewModels.MainViewModel)?.BeginClosing();
+        };
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        ErrorLog.Note("WalkTalk closed");
+        base.OnExit(e);
     }
 }

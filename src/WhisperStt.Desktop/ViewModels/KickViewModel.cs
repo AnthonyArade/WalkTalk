@@ -26,6 +26,8 @@ public sealed class KickViewModel : ObservableObject, IStreamWatcher
     // A renewal already under way is shared by everyone who needs a fresh sign-in, as a renewal key may work only once.
     private readonly Lock _renewGate = new();
     private Task<KickSession>? _renewing;
+    private bool _unsaved;          // renewed, but the new key couldn't be written yet
+    private volatile bool _closing; // no renewal is started then: one cut short would leave a used key behind
     // Renewing daily keeps the renewal key in use, so the sign-in doesn't expire while WalkTalk is used.
     private readonly DispatcherTimer _keepAlive = new() { Interval = TimeSpan.FromHours(1) };
     private CancellationTokenSource? _connecting;
@@ -451,6 +453,8 @@ public sealed class KickViewModel : ObservableObject, IStreamWatcher
     // (Compared by access token: Kick may hand back the same renewal key.)
     private Task<KickSession> RenewAsync(KickSession used)
     {
+        if (_closing)
+            return Task.FromException<KickSession>(new KickException("WalkTalk is closing."));
         lock (_renewGate)
         {
             if (_session is { } current && current.AccessToken != used.AccessToken)
@@ -459,11 +463,27 @@ public sealed class KickViewModel : ObservableObject, IStreamWatcher
         }
     }
 
+    // Renews with the key in memory. If Kick refuses it, the key saved on disk is tried before giving up: it can be newer
+    // (renewed by another copy of WalkTalk). Any other failure (no internet, Kick down) keeps the current key: the
+    // sign-in stays and the renewal is simply tried again later.
+    private async Task<KickSession> RefreshOrSavedAsync(KickSession used)
+    {
+        try
+        {
+            return await KickApi.RefreshAsync(used);
+        }
+        catch (KickException ex) when (ex.SignInLost && KickTokenStore.Load() is { } saved && saved != used)
+        {
+            ErrorLog.Note("Kick refused the sign-in WalkTalk had in memory; trying the one saved on disk");
+            return await KickApi.RefreshAsync(saved);
+        }
+    }
+
     private async Task<KickSession> RenewOnceAsync(KickSession used)
     {
         try
         {
-            var renewed = await KickApi.RefreshAsync(used);
+            var renewed = await RefreshOrSavedAsync(used);
             lock (_renewGate)
             {
                 // Disconnected (or connected again) while this was under way: that choice stands.
@@ -471,7 +491,7 @@ public sealed class KickViewModel : ObservableObject, IStreamWatcher
                     throw new KickException("Not connected to Kick.");
                 _session = renewed;
             }
-            KickTokenStore.Save(renewed);
+            SaveSession(renewed, "renewed and saved");
             return renewed;
         }
         catch (KickException ex) when (ex.SignInLost)
@@ -499,10 +519,34 @@ public sealed class KickViewModel : ObservableObject, IStreamWatcher
         }
     }
 
+    // The old key no longer works once renewed, so the new one must reach the disk. If it can't be written now, the
+    // session goes on with it and it is written again every hour and when WalkTalk closes.
+    private void SaveSession(KickSession session, string what)
+    {
+        try
+        {
+            KickTokenStore.Save(session);
+            _unsaved = false;
+            ErrorLog.Note($"Kick sign-in {what}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _unsaved = true;
+            ErrorLog.Write("Kick sign-in renewed, but it couldn't be saved; trying again later", ex);
+        }
+    }
+
+    private void SaveIfUnsaved()
+    {
+        if (_unsaved && _session is { } session)
+            SaveSession(session, "saved (it couldn't be earlier)");
+    }
+
     // Renews a sign-in more than a day old, when WalkTalk starts and then every hour it stays open. A failure to reach
     // Kick is tried again the next hour.
     private async Task KeepAliveAsync()
     {
+        SaveIfUnsaved();
         if (_session is not { } session || session.ExpiresAt > DateTime.UtcNow.AddHours(-20) || !KickApi.IsAvailable)
             return;
         try
@@ -534,6 +578,8 @@ public sealed class KickViewModel : ObservableObject, IStreamWatcher
 
     public void Shutdown()
     {
+        _closing = true;
+        SaveIfUnsaved();
         _keepAlive.Stop();
         _connecting?.Cancel();
         _polling?.Cancel();

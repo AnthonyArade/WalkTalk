@@ -653,8 +653,17 @@ public sealed class MainViewModel : ObservableObject
         StatusText = $"The microphone stopped: {ex.Message}";
     }
 
+    // Closing (or Windows shutting down): Twitch and Kick stop renewing their sign-in first, since a renewal cut short
+    // by the end of the process would leave a used key on disk.
+    public void BeginClosing()
+    {
+        Twitch.Shutdown();
+        Kick.Shutdown();
+    }
+
     public async Task ShutdownAsync()
     {
+        BeginClosing();
         _pickCancellation?.Cancel();
         await VoiceTraining.ShutdownAsync();
         await StopAsync();

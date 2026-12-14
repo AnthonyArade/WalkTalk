@@ -17,27 +17,21 @@ public static class KickTokenStore
     public static string FilePath { get; set; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WhisperStt", "kick-sign-in.bin");
 
-    public static KickSession? Load()
+    public static KickSession? Load() => SignInFile.Read(FilePath, bytes =>
     {
         try
         {
-            if (!File.Exists(FilePath))
-                return null;
-            var json = ProtectedData.Unprotect(File.ReadAllBytes(FilePath), Purpose, DataProtectionScope.CurrentUser);
-            return JsonSerializer.Deserialize<KickSession>(json);
+            return JsonSerializer.Deserialize<KickSession>(ProtectedData.Unprotect(bytes, Purpose, DataProtectionScope.CurrentUser));
         }
-        catch (Exception ex) when (ex is CryptographicException or JsonException or IOException)
+        catch (Exception ex) when (ex is CryptographicException or JsonException)
         {
             return null; // unreadable (copied from another PC, damaged): the user simply connects again
         }
-    }
+    });
 
-    public static void Save(KickSession session)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-        var json = JsonSerializer.SerializeToUtf8Bytes(session);
-        File.WriteAllBytes(FilePath, ProtectedData.Protect(json, Purpose, DataProtectionScope.CurrentUser));
-    }
+    // Safe against a power cut (see SignInFile). Throws when the file can't be written.
+    public static void Save(KickSession session) =>
+        SignInFile.Write(FilePath, ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(session), Purpose, DataProtectionScope.CurrentUser));
 
-    public static void Clear() => File.Delete(FilePath);
+    public static void Clear() => SignInFile.Delete(FilePath);
 }

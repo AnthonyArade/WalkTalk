@@ -32,6 +32,8 @@ public sealed class TwitchViewModel : ObservableObject, IStreamWatcher
     // Twitch's renewal keys work once: a renewal already under way is shared by everyone who needs a fresh sign-in.
     private readonly Lock _renewGate = new();
     private Task<TwitchSession>? _renewing;
+    private bool _unsaved;          // renewed, but the new key couldn't be written yet
+    private volatile bool _closing; // no renewal is started then: one cut short would leave a used key behind
     // Each renewal also brings a new key with 30 more days, so renewing daily keeps the sign-in from ever expiring.
     private readonly DispatcherTimer _keepAlive = new() { Interval = TimeSpan.FromHours(1) };
 
@@ -426,6 +428,8 @@ public sealed class TwitchViewModel : ObservableObject, IStreamWatcher
     // that was already renewed simply gets the new one.
     private Task<TwitchSession> RenewAsync(string clientId, TwitchSession used)
     {
+        if (_closing)
+            return Task.FromException<TwitchSession>(new TwitchException("WalkTalk is closing."));
         lock (_renewGate)
         {
             if (_session is { } current && current.RefreshToken != used.RefreshToken)
@@ -434,11 +438,27 @@ public sealed class TwitchViewModel : ObservableObject, IStreamWatcher
         }
     }
 
+    // Renews with the key in memory. If Twitch refuses it, the key saved on disk is tried before giving up: it can be newer
+    // (renewed by another copy of WalkTalk). Any other failure (no internet, Twitch down) keeps the current key: the
+    // sign-in stays and the renewal is simply tried again later.
+    private async Task<TwitchSession> RefreshOrSavedAsync(string clientId, TwitchSession used)
+    {
+        try
+        {
+            return await TwitchApi.RefreshAsync(clientId, used);
+        }
+        catch (TwitchException ex) when (ex.SignInLost && TwitchTokenStore.Load() is { } saved && saved != used)
+        {
+            ErrorLog.Note("Twitch refused the sign-in WalkTalk had in memory; trying the one saved on disk");
+            return await TwitchApi.RefreshAsync(clientId, saved);
+        }
+    }
+
     private async Task<TwitchSession> RenewOnceAsync(string clientId, TwitchSession used)
     {
         try
         {
-            var renewed = await TwitchApi.RefreshAsync(clientId, used);
+            var renewed = await RefreshOrSavedAsync(clientId, used);
             lock (_renewGate)
             {
                 // Disconnected (or connected again) while this was under way: that choice stands.
@@ -446,7 +466,7 @@ public sealed class TwitchViewModel : ObservableObject, IStreamWatcher
                     throw new TwitchException("Not connected to Twitch.");
                 _session = renewed;
             }
-            TwitchTokenStore.Save(renewed); // the old key no longer works
+            SaveSession(renewed, "renewed and saved");
             return renewed;
         }
         catch (TwitchException ex) when (ex.SignInLost)
@@ -475,10 +495,34 @@ public sealed class TwitchViewModel : ObservableObject, IStreamWatcher
         }
     }
 
+    // The old key no longer works once renewed, so the new one must reach the disk. If it can't be written now, the
+    // session goes on with it and it is written again every hour and when WalkTalk closes.
+    private void SaveSession(TwitchSession session, string what)
+    {
+        try
+        {
+            TwitchTokenStore.Save(session);
+            _unsaved = false;
+            ErrorLog.Note($"Twitch sign-in {what}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _unsaved = true;
+            ErrorLog.Write("Twitch sign-in renewed, but it couldn't be saved; trying again later", ex);
+        }
+    }
+
+    private void SaveIfUnsaved()
+    {
+        if (_unsaved && _session is { } session)
+            SaveSession(session, "saved (it couldn't be earlier)");
+    }
+
     // Renews a sign-in more than a day old, when WalkTalk starts and then every hour it stays open. A failure to reach
     // Twitch is tried again the next hour.
     private async Task KeepAliveAsync()
     {
+        SaveIfUnsaved();
         if (_session is not { } session || session.ExpiresAt > DateTime.UtcNow.AddHours(-20))
             return;
         try
@@ -510,6 +554,8 @@ public sealed class TwitchViewModel : ObservableObject, IStreamWatcher
 
     public void Shutdown()
     {
+        _closing = true;
+        SaveIfUnsaved();
         _keepAlive.Stop();
         _connecting?.Cancel();
         _ = _redemptions?.DisposeAsync();

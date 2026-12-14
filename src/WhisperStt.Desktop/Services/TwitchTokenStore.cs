@@ -17,27 +17,21 @@ public static class TwitchTokenStore
     public static string FilePath { get; set; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WhisperStt", "twitch-sign-in.bin");
 
-    public static TwitchSession? Load()
+    public static TwitchSession? Load() => SignInFile.Read(FilePath, bytes =>
     {
         try
         {
-            if (!File.Exists(FilePath))
-                return null;
-            var json = ProtectedData.Unprotect(File.ReadAllBytes(FilePath), Purpose, DataProtectionScope.CurrentUser);
-            return JsonSerializer.Deserialize<TwitchSession>(json);
+            return JsonSerializer.Deserialize<TwitchSession>(ProtectedData.Unprotect(bytes, Purpose, DataProtectionScope.CurrentUser));
         }
-        catch (Exception ex) when (ex is CryptographicException or JsonException or IOException)
+        catch (Exception ex) when (ex is CryptographicException or JsonException)
         {
             return null; // unreadable (copied from another PC, damaged): the user simply connects again
         }
-    }
+    });
 
-    public static void Save(TwitchSession session)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-        var json = JsonSerializer.SerializeToUtf8Bytes(session);
-        File.WriteAllBytes(FilePath, ProtectedData.Protect(json, Purpose, DataProtectionScope.CurrentUser));
-    }
+    // Safe against a power cut (see SignInFile). Throws when the file can't be written.
+    public static void Save(TwitchSession session) =>
+        SignInFile.Write(FilePath, ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(session), Purpose, DataProtectionScope.CurrentUser));
 
-    public static void Clear() => File.Delete(FilePath);
+    public static void Clear() => SignInFile.Delete(FilePath);
 }

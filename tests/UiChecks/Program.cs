@@ -105,6 +105,7 @@ public static class Program
         var validRefresh = new HashSet<string> { "r0" };
         var validAccess = new HashSet<string>();
         int renewals = 0, refused = 0, posted = 0, renewNumber = 0;
+        var tokenDown = false;
         if (renewCheck)
         {
             TwitchTokenStore.Save(new TwitchSession("a0", "r0", DateTime.UtcNow.AddHours(-30), "4242", "tester"));
@@ -127,7 +128,12 @@ public static class Program
                         var token = (request.Headers["Authorization"] ?? "").Split(' ').Last();
                         int status = 200;
                         string reply;
-                        if (path == "/oauth2/token" && form["grant_type"] == "refresh_token")
+                        if (path == "/oauth2/token" && tokenDown)
+                        {
+                            status = 500;
+                            reply = "{\"message\":\"server error\"}";
+                        }
+                        else                         if (path == "/oauth2/token" && form["grant_type"] == "refresh_token")
                         {
                             bool ok;
                             string n = "";
@@ -169,6 +175,7 @@ public static class Program
         var k_validRefresh = new HashSet<string> { "r0" };
         var k_validAccess = new HashSet<string>();
         int k_renewals = 0, k_refused = 0, k_posted = 0, k_renewNumber = 0;
+        var k_tokenDown = false;
         if (kickRenewCheck)
         {
             KickTokenStore.Save(new KickSession("a0", "r0", DateTime.UtcNow.AddHours(-30), 4242, "tester"));
@@ -193,7 +200,12 @@ public static class Program
                         var token = (request.Headers["Authorization"] ?? "").Split(' ').Last();
                         int status = 200;
                         string reply;
-                        if (path == "/oauth/token" && form["grant_type"] == "refresh_token")
+                        if (path == "/oauth/token" && k_tokenDown)
+                        {
+                            status = 500;
+                            reply = "{\"message\":\"server error\"}";
+                        }
+                        else                         if (path == "/oauth/token" && form["grant_type"] == "refresh_token")
                         {
                             bool ok;
                             string n = "";
@@ -418,6 +430,82 @@ public static class Program
                     var kept = TwitchTokenStore.Load();
                     Console.WriteLine($"saved sign-in: {(kept is null ? "none" : $"key {kept.RefreshToken}, valid at Twitch {validRefresh.Contains(kept.RefreshToken)}")}");
 
+                    var store = typeof(TwitchViewModel);
+                    async Task<bool> SendOne()
+                    {
+                        // done when the sentence is posted, or when nothing is under way any more (no renewal, no sending)
+                        var p = posted;
+                        bool Busy() => store.GetField("_renewing", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(tw) is not null ||
+                                       !((Task)store.GetField("_sending", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(tw)!).IsCompleted;
+                        tw.TestCommand.Execute(null);
+                        await Task.Delay(100);
+                        await Until(() => posted > p || !Busy());
+                        await Task.Delay(200);
+                        return posted > p;
+                    }
+                    bool SavedIsValid() { var s = TwitchTokenStore.Load(); lock (validRefresh) return s is not null && validRefresh.Contains(s.RefreshToken); }
+                    List<string> LogSince(int from) => (File.Exists(ErrorLog.FilePath) ? File.ReadAllLines(ErrorLog.FilePath) : []).Skip(from).Where(l => l.Contains("Twitch") || l.Contains("WalkTalk ")).Select(l => l[(l.IndexOf(']') + 2)..]).ToList();
+                    int LogLength() => File.Exists(ErrorLog.FilePath) ? File.ReadAllLines(ErrorLog.FilePath).Length : 0;
+
+                    if (tw.State == TwitchState.Connected)
+                    {
+                        // Twitch down while the access pass is refused: the sign-in is kept, and works once Twitch is back
+                        lock (validRefresh) validAccess.Clear();
+                        tokenDown = true;
+                        var ok = await SendOne();
+                        Console.WriteLine($"Twitch down -> sent {ok}, {tw.State} \"{tw.StatusText}\", saved key still valid {SavedIsValid()}");
+                        tokenDown = false;
+                        ok = await SendOne();
+                        Console.WriteLine($"Twitch back -> sent {ok}, {tw.State}, saved key valid {SavedIsValid()}");
+
+                        // the file is locked by another program while the sign-in is renewed
+                        var mark = LogLength();
+                        lock (validRefresh) validAccess.Clear();
+                        bool savedAfterLock;
+                        using (var locked = new FileStream(TwitchTokenStore.FilePath, FileMode.Open, FileAccess.Read, FileShare.None))
+                        {
+                            ok = await SendOne();
+                            await Task.Delay(1500);
+                            savedAfterLock = SavedIsValid();
+                        }
+                        Console.WriteLine($"file locked -> sent {ok}, {tw.State}, saved key valid while locked {savedAfterLock}");
+                        await (Task)store.GetMethod("KeepAliveAsync", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(tw, null)!;
+                        Console.WriteLine($"   an hour later (unlocked) -> saved key valid {SavedIsValid()}");
+                        foreach (var l in LogSince(mark)) Console.WriteLine($"   log: {(l.Length > 150 ? l[..150] + "…" : l)}");
+
+                        // another copy of WalkTalk renewed the sign-in and saved it: the key in memory is used up
+                        mark = LogLength();
+                        var onDisk = TwitchTokenStore.Load()!;
+                        lock (validRefresh)
+                        {
+                            validRefresh.Remove(onDisk.RefreshToken);
+                            validRefresh.Add("other1");
+                            validAccess.Clear();
+                        }
+                        TwitchTokenStore.Save(onDisk with { AccessToken = "otherA", RefreshToken = "other1" });
+                        ok = await SendOne();
+                        Console.WriteLine($"other copy renewed first -> sent {ok}, {tw.State}, saved key valid {SavedIsValid()}");
+                        foreach (var l in LogSince(mark)) Console.WriteLine($"   log: {l}");
+
+                        // the PC lost power after the new key was written but before it replaced the old file
+                        if (TwitchTokenStore.Load() is null) TwitchTokenStore.Save(onDisk);
+                        var now = TwitchTokenStore.Load()!;
+                        var temp = TwitchTokenStore.FilePath + ".keep";
+                        File.Copy(TwitchTokenStore.FilePath, temp, true);
+                        TwitchTokenStore.Save(now with { RefreshToken = "older" });
+                        File.Move(temp, TwitchTokenStore.FilePath + ".new", true);
+                        var back = TwitchTokenStore.Load();
+                        Console.WriteLine($"power cut before the swap -> reads the new key {back?.RefreshToken == now.RefreshToken}, leftover file gone {!File.Exists(TwitchTokenStore.FilePath + ".new")}");
+
+                        // closing: no renewal is started
+                        var renewedBefore = renewals;
+                        tw.Shutdown();
+                        lock (validRefresh) validAccess.Clear();
+                        ok = await SendOne();
+                        Console.WriteLine($"closing -> renewals {renewals - renewedBefore}, sent {ok}, \"{tw.StatusText}\", saved key valid {SavedIsValid()}");
+                        store.GetField("_closing", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(tw, false);
+                    }
+
                     if (tw.State == TwitchState.Connected)
                     {
                         // Twitch really took the sign-in back (password changed, app removed in Twitch's settings)
@@ -427,8 +515,8 @@ public static class Program
                         await Task.Delay(300);
                         Console.WriteLine($"sign-in revoked at Twitch -> {tw.State} \"{tw.StatusText}\", saved sign-in left: {TwitchTokenStore.Load() is not null}");
                     }
-                    var log = File.Exists(ErrorLog.FilePath) ? File.ReadAllLines(ErrorLog.FilePath).Where(l => l.Contains("Twitch")).ToList() : [];
-                    Console.WriteLine($"log: {(log.Count == 0 ? "(nothing about Twitch)" : string.Join(" | ", log))}");
+                    Console.WriteLine("log, whole run:");
+                    foreach (var l in LogSince(0)) Console.WriteLine($"   {(l.Length > 150 ? l[..150] + "…" : l)}");
                     window.Closed += (_, _) => app.Shutdown();
                     window.Close();
                     return;
@@ -457,6 +545,82 @@ public static class Program
                     var kept = KickTokenStore.Load();
                     Console.WriteLine($"saved sign-in: {(kept is null ? "none" : $"key {kept.RefreshToken}, valid at Kick {k_validRefresh.Contains(kept.RefreshToken)}")}");
 
+                    var store = typeof(KickViewModel);
+                    async Task<bool> SendOne()
+                    {
+                        // done when the sentence is posted, or when nothing is under way any more (no renewal, no sending)
+                        var p = k_posted;
+                        bool Busy() => store.GetField("_renewing", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(tw) is not null ||
+                                       !((Task)store.GetField("_sending", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(tw)!).IsCompleted;
+                        tw.TestCommand.Execute(null);
+                        await Task.Delay(100);
+                        await Until(() => k_posted > p || !Busy());
+                        await Task.Delay(200);
+                        return k_posted > p;
+                    }
+                    bool SavedIsValid() { var s = KickTokenStore.Load(); lock (k_validRefresh) return s is not null && k_validRefresh.Contains(s.RefreshToken); }
+                    List<string> LogSince(int from) => (File.Exists(ErrorLog.FilePath) ? File.ReadAllLines(ErrorLog.FilePath) : []).Skip(from).Where(l => l.Contains("Kick") || l.Contains("WalkTalk ")).Select(l => l[(l.IndexOf(']') + 2)..]).ToList();
+                    int LogLength() => File.Exists(ErrorLog.FilePath) ? File.ReadAllLines(ErrorLog.FilePath).Length : 0;
+
+                    if (tw.State == TwitchState.Connected)
+                    {
+                        // Twitch down while the access pass is k_refused: the sign-in is kept, and works once Twitch is back
+                        lock (k_validRefresh) k_validAccess.Clear();
+                        k_tokenDown = true;
+                        var ok = await SendOne();
+                        Console.WriteLine($"Kick down -> sent {ok}, {tw.State} \"{tw.StatusText}\", saved key still valid {SavedIsValid()}");
+                        k_tokenDown = false;
+                        ok = await SendOne();
+                        Console.WriteLine($"Kick back -> sent {ok}, {tw.State}, saved key valid {SavedIsValid()}");
+
+                        // the file is locked by another program while the sign-in is renewed
+                        var mark = LogLength();
+                        lock (k_validRefresh) k_validAccess.Clear();
+                        bool savedAfterLock;
+                        using (var locked = new FileStream(KickTokenStore.FilePath, FileMode.Open, FileAccess.Read, FileShare.None))
+                        {
+                            ok = await SendOne();
+                            await Task.Delay(1500);
+                            savedAfterLock = SavedIsValid();
+                        }
+                        Console.WriteLine($"file locked -> sent {ok}, {tw.State}, saved key valid while locked {savedAfterLock}");
+                        await (Task)store.GetMethod("KeepAliveAsync", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(tw, null)!;
+                        Console.WriteLine($"   an hour later (unlocked) -> saved key valid {SavedIsValid()}");
+                        foreach (var l in LogSince(mark)) Console.WriteLine($"   log: {(l.Length > 150 ? l[..150] + "…" : l)}");
+
+                        // another copy of WalkTalk renewed the sign-in and saved it: the key in memory is used up
+                        mark = LogLength();
+                        var onDisk = KickTokenStore.Load()!;
+                        lock (k_validRefresh)
+                        {
+                            k_validRefresh.Remove(onDisk.RefreshToken);
+                            k_validRefresh.Add("other1");
+                            k_validAccess.Clear();
+                        }
+                        KickTokenStore.Save(onDisk with { AccessToken = "otherA", RefreshToken = "other1" });
+                        ok = await SendOne();
+                        Console.WriteLine($"other copy renewed first -> sent {ok}, {tw.State}, saved key valid {SavedIsValid()}");
+                        foreach (var l in LogSince(mark)) Console.WriteLine($"   log: {l}");
+
+                        // the PC lost power after the new key was written but before it replaced the old file
+                        if (KickTokenStore.Load() is null) KickTokenStore.Save(onDisk);
+                        var now = KickTokenStore.Load()!;
+                        var temp = KickTokenStore.FilePath + ".keep";
+                        File.Copy(KickTokenStore.FilePath, temp, true);
+                        KickTokenStore.Save(now with { RefreshToken = "older" });
+                        File.Move(temp, KickTokenStore.FilePath + ".new", true);
+                        var back = KickTokenStore.Load();
+                        Console.WriteLine($"power cut before the swap -> reads the new key {back?.RefreshToken == now.RefreshToken}, leftover file gone {!File.Exists(KickTokenStore.FilePath + ".new")}");
+
+                        // closing: no renewal is started
+                        var renewedBefore = k_renewals;
+                        tw.Shutdown();
+                        lock (k_validRefresh) k_validAccess.Clear();
+                        ok = await SendOne();
+                        Console.WriteLine($"closing -> renewals {k_renewals - renewedBefore}, sent {ok}, \"{tw.StatusText}\", saved key valid {SavedIsValid()}");
+                        store.GetField("_closing", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(tw, false);
+                    }
+
                     if (tw.State == TwitchState.Connected)
                     {
                         // Kick really took the sign-in back (password changed, app removed in Twitch's settings)
@@ -466,8 +630,8 @@ public static class Program
                         await Task.Delay(300);
                         Console.WriteLine($"sign-in revoked at Kick -> {tw.State} \"{tw.StatusText}\", saved sign-in left: {KickTokenStore.Load() is not null}");
                     }
-                    var log = File.Exists(ErrorLog.FilePath) ? File.ReadAllLines(ErrorLog.FilePath).Where(l => l.Contains("Kick")).ToList() : [];
-                    Console.WriteLine($"log: {(log.Count == 0 ? "(nothing about Kick)" : string.Join(" | ", log))}");
+                    Console.WriteLine("log, whole run:");
+                    foreach (var l in LogSince(0)) Console.WriteLine($"   {(l.Length > 150 ? l[..150] + "…" : l)}");
                     window.Closed += (_, _) => app.Shutdown();
                     window.Close();
                     return;
