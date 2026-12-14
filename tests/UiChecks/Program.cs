@@ -22,6 +22,8 @@ using WhisperStt.Desktop.ViewModels;
 //   train      a full training (about 10 min)
 //   worc       says the hardest sentence again, reviews it and teaches it (needs a "…orcestershire…" recording)
 //   readme     takes the README's screenshots (dark theme, example words)
+//   twitchrenew  the Twitch sign-in: renewed by itself, renewed once when several parts of WalkTalk need it at the
+//              same moment (Twitch's renewal keys work once), and only lost when Twitch really refuses it
 //   myvoice    "Only my voice": the switch, the download, and speech of the user and of others (args[4]: a folder with
 //              WAV files of other voices) sent through the live path in place of the microphone
 //   censor     "Censor slurs" in the word replacements: the words, the innocent phrases, languages, saving, the dialog
@@ -94,6 +96,70 @@ public static class Program
                     context.Response.ContentType = "application/json";
                     await context.Response.OutputStream.WriteAsync(body);
                     context.Response.Close();
+                }
+            });
+        }
+        // The Twitch sign-in check: a stand-in for Twitch that, like the real one, accepts each renewal key only once.
+        var renewCheck = args.Length > 3 && args[3] == "twitchrenew";
+        var validRefresh = new HashSet<string> { "r0" };
+        var validAccess = new HashSet<string>();
+        int renewals = 0, refused = 0, posted = 0, renewNumber = 0;
+        if (renewCheck)
+        {
+            TwitchTokenStore.Save(new TwitchSession("a0", "r0", DateTime.UtcNow.AddHours(-30), "4242", "tester"));
+            TwitchApi.AuthBase = "http://127.0.0.1:9151/oauth2";
+            TwitchApi.ApiBase = "http://127.0.0.1:9151/helix";
+            var fake = new HttpListener();
+            fake.Prefixes.Add("http://127.0.0.1:9151/");
+            fake.Start();
+            _ = Task.Run(async () =>
+            {
+                while (fake.IsListening)
+                {
+                    var context = await fake.GetContextAsync();
+                    _ = Task.Run(async () =>
+                    {
+                        var request = context.Request;
+                        var path = request.Url!.AbsolutePath;
+                        var body = await new StreamReader(request.InputStream).ReadToEndAsync();
+                        var form = System.Web.HttpUtility.ParseQueryString(body);
+                        var token = (request.Headers["Authorization"] ?? "").Split(' ').Last();
+                        int status = 200;
+                        string reply;
+                        if (path == "/oauth2/token" && form["grant_type"] == "refresh_token")
+                        {
+                            bool ok;
+                            string n = "";
+                            lock (validRefresh)
+                            {
+                                ok = validRefresh.Remove(form["refresh_token"] ?? "");
+                                if (ok) { n = (++renewNumber).ToString(); validRefresh.Add("r" + n); validAccess.Add("a" + n); renewals++; }
+                                else refused++;
+                            }
+                            await Task.Delay(300);   // the network: another part of WalkTalk can ask meanwhile
+                            if (ok) reply = $"{{\"access_token\":\"a{n}\",\"refresh_token\":\"r{n}\",\"expires_in\":14400}}";
+                            else { status = 400; reply = "{\"status\":400,\"message\":\"Invalid refresh token\"}"; }
+                        }
+                        else if (path == "/oauth2/validate")
+                            reply = "{\"user_id\":\"4242\",\"login\":\"tester\"}";
+                        else if (!validAccess.Contains(token))
+                        {
+                            status = 401;
+                            reply = "{\"message\":\"Invalid OAuth token\"}";
+                        }
+                        else if (path == "/helix/chat/messages")
+                        {
+                            Interlocked.Increment(ref posted);
+                            reply = "{\"data\":[{\"message_id\":\"m\",\"is_sent\":true}]}";
+                        }
+                        else
+                            reply = "{\"data\":[]}";
+                        var bytes = System.Text.Encoding.UTF8.GetBytes(reply);
+                        context.Response.StatusCode = status;
+                        context.Response.ContentType = "application/json";
+                        await context.Response.OutputStream.WriteAsync(bytes);
+                        context.Response.Close();
+                    });
                 }
             });
         }
@@ -263,6 +329,45 @@ public static class Program
             try
             {
                 string Shot(string name) { Capture(window, Path.Combine(args[2], name)); return name; }
+                if (renewCheck)
+                {
+                    var tw = vm.Twitch;
+                    async Task Until(Func<bool> done, int seconds = 10) { for (int i = 0; i < seconds * 10 && !done(); i++) await Task.Delay(100); }
+                    await Task.Delay(1500);
+                    Console.WriteLine($"started with a sign-in last renewed 30 h ago -> renewed by itself {renewals} time(s), {tw.State}");
+                    for (int round = 1; round <= 4; round++)
+                    {
+                        lock (validRefresh) validAccess.Clear();   // Twitch refuses the current access pass
+                        var start = (renewals, refused, posted);
+                        var live = tw.IsLiveAsync();            // the stream check...
+                        tw.TestCommand.Execute(null);           // ...and a sentence, at the same moment
+                        tw.TestCommand.Execute(null);
+                        var (isLive, problem) = await live;
+                        await Until(() => posted - start.posted >= 2 || tw.State != TwitchState.Connected);
+                        await Task.Delay(500);
+                        Console.WriteLine($"round {round}: renewals {renewals - start.renewals}, refused {refused - start.refused}, sentences posted {posted - start.posted}/2, " +
+                            $"stream check {(isLive is null ? "failed: " + problem : "ok")} -> {tw.State} \"{tw.StatusText}\"");
+                        if (tw.State != TwitchState.Connected)
+                            break;
+                    }
+                    var kept = TwitchTokenStore.Load();
+                    Console.WriteLine($"saved sign-in: {(kept is null ? "none" : $"key {kept.RefreshToken}, valid at Twitch {validRefresh.Contains(kept.RefreshToken)}")}");
+
+                    if (tw.State == TwitchState.Connected)
+                    {
+                        // Twitch really took the sign-in back (password changed, app removed in Twitch's settings)
+                        lock (validRefresh) { validAccess.Clear(); validRefresh.Clear(); }
+                        tw.TestCommand.Execute(null);
+                        await Until(() => tw.State != TwitchState.Connected);
+                        await Task.Delay(300);
+                        Console.WriteLine($"sign-in revoked at Twitch -> {tw.State} \"{tw.StatusText}\", saved sign-in left: {TwitchTokenStore.Load() is not null}");
+                    }
+                    var log = File.Exists(ErrorLog.FilePath) ? File.ReadAllLines(ErrorLog.FilePath).Where(l => l.Contains("Twitch")).ToList() : [];
+                    Console.WriteLine($"log: {(log.Count == 0 ? "(nothing about Twitch)" : string.Join(" | ", log))}");
+                    window.Closed += (_, _) => app.Shutdown();
+                    window.Close();
+                    return;
+                }
                 if (streamCheck)
                 {
                     var tw = vm.Twitch;

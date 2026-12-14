@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using System.Windows.Input;
+using System.Windows.Threading;
 using WhisperStt.Core;
 using WhisperStt.Desktop.Mvvm;
 using WhisperStt.Desktop.Services;
@@ -28,6 +29,11 @@ public sealed class TwitchViewModel : ObservableObject, IStreamWatcher
     private Task _sending = Task.CompletedTask;   // messages go out one at a time, in the order spoken
     private (string Channel, string Id)? _channelId;
     private string _verificationUri = "";
+    // Twitch's renewal keys work once: a renewal already under way is shared by everyone who needs a fresh sign-in.
+    private readonly Lock _renewGate = new();
+    private Task<TwitchSession>? _renewing;
+    // Each renewal also brings a new key with 30 more days, so renewing daily keeps the sign-in from ever expiring.
+    private readonly DispatcherTimer _keepAlive = new() { Interval = TimeSpan.FromHours(1) };
 
     private TwitchState _state;
     private bool _isOn, _stopOnStreamEnd, _obsOn;
@@ -49,6 +55,10 @@ public sealed class TwitchViewModel : ObservableObject, IStreamWatcher
         OpenPageCommand = new RelayCommand(OpenPage);
         DisconnectCommand = new RelayCommand(Disconnect);
         TestCommand = new RelayCommand(() => Deliver(null, MainViewModel.TestText, null));
+
+        _keepAlive.Tick += (_, _) => _ = KeepAliveAsync();
+        _keepAlive.Start();
+        _ = KeepAliveAsync();
     }
 
     public ICommand ConnectCommand { get; }
@@ -401,12 +411,6 @@ public sealed class TwitchViewModel : ObservableObject, IStreamWatcher
             };
             _post(() =>
             {
-                if (ex is TwitchException { SignInLost: true })
-                {
-                    _session = null;
-                    TwitchTokenStore.Clear();
-                    State = TwitchState.Disconnected;
-                }
                 Report(TargetStatus.Failed, message);
                 if (delivery is not null)
                 {
@@ -417,12 +421,73 @@ public sealed class TwitchViewModel : ObservableObject, IStreamWatcher
         }
     }
 
-    private async Task<TwitchSession> RenewAsync(string clientId, TwitchSession session)
+    // A fresh sign-in. Twitch accepts each renewal key only once, so when several parts of WalkTalk need one at the same
+    // moment (a sentence, the stream check, the rewards), they share a single renewal; and a part still holding a sign-in
+    // that was already renewed simply gets the new one.
+    private Task<TwitchSession> RenewAsync(string clientId, TwitchSession used)
     {
-        var renewed = await TwitchApi.RefreshAsync(clientId, session);
-        _session = renewed;
-        TwitchTokenStore.Save(renewed); // the old refresh token no longer works
-        return renewed;
+        lock (_renewGate)
+        {
+            if (_session is { } current && current.RefreshToken != used.RefreshToken)
+                return Task.FromResult(current);
+            return _renewing ??= RenewOnceAsync(clientId, used);
+        }
+    }
+
+    private async Task<TwitchSession> RenewOnceAsync(string clientId, TwitchSession used)
+    {
+        try
+        {
+            var renewed = await TwitchApi.RefreshAsync(clientId, used);
+            lock (_renewGate)
+            {
+                // Disconnected (or connected again) while this was under way: that choice stands.
+                if (_session?.RefreshToken != used.RefreshToken)
+                    throw new TwitchException("Not connected to Twitch.");
+                _session = renewed;
+            }
+            TwitchTokenStore.Save(renewed); // the old key no longer works
+            return renewed;
+        }
+        catch (TwitchException ex) when (ex.SignInLost)
+        {
+            // Twitch really refused the key: the sign-in was revoked (password changed, WalkTalk removed in Twitch's
+            // settings) or not renewed for 30 days. Only then is the user asked to connect again.
+            lock (_renewGate)
+                if (_session?.RefreshToken == used.RefreshToken)
+                    _session = null;
+            ErrorLog.Write($"Twitch sign-in lost, Twitch refused to renew it ({ex.Message})");
+            _post(() =>
+            {
+                if (_session is not null)
+                    return;
+                _channelId = null;
+                TwitchTokenStore.Clear();
+                State = TwitchState.Disconnected;
+                Report(TargetStatus.Failed, "Your Twitch sign-in expired or was revoked. Press Connect to sign in again.");
+            });
+            throw;
+        }
+        finally
+        {
+            lock (_renewGate)
+                _renewing = null;
+        }
+    }
+
+    // Renews a sign-in more than a day old, when WalkTalk starts and then every hour it stays open. A failure to reach
+    // Twitch is tried again the next hour.
+    private async Task KeepAliveAsync()
+    {
+        if (_session is not { } session || session.ExpiresAt > DateTime.UtcNow.AddHours(-20))
+            return;
+        try
+        {
+            await RenewAsync(TwitchApi.BuiltInClientId, session);
+        }
+        catch (Exception ex) when (ex is TwitchException or HttpRequestException or TaskCanceledException or IOException)
+        {
+        }
     }
 
     private async Task<string> ChannelIdAsync(string clientId, TwitchSession session)
@@ -445,6 +510,7 @@ public sealed class TwitchViewModel : ObservableObject, IStreamWatcher
 
     public void Shutdown()
     {
+        _keepAlive.Stop();
         _connecting?.Cancel();
         _ = _redemptions?.DisposeAsync();
         _redemptions = null;
